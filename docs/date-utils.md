@@ -17,7 +17,7 @@ npm run test-date
 Formats a date object into a string in the format `MM-DD-YYYY`.
 
 *   **Arguments:**
-    *   `dateObject` (`Date` | `null`): The date object to format. If `null` or `undefined`, uses the current date.
+    *   `dateObject` (`Date` | `string` | `null`): The date to format. Date strings are parsed via `getDateTimeObject`. If `null` or `undefined`, uses the current date.
 *   **Returns:**
     *   `string`: The formatted date string (e.g., `"05-23-2023"`).
 
@@ -49,7 +49,7 @@ Extracts detailed components of a date and time, providing various helper method
         *   `time` (`string`): Current time in 12-hour format (e.g., `"03:30:45 PM"`).
         *   `getCurrentTime(byTwelve)` (`Function`):
             *   `byTwelve` (`boolean`, default `true`): If `false`, returns 24-hour format.
-            *   Returns: `string` (e.g., `"15:30:45"` or `"03:30:45 PM"`).
+            *   Returns: `string` (e.g., `"15:30:45"` or `"03:30:45 PM"`). Midnight is rendered as `12:xx:xx AM` and noon as `12:xx:xx PM`.
         *   `getCurrentDate(words, separator)` (`Function`):
             *   `words` (`boolean`, default `true`): If `true`, returns format like `"May 5, 2023"`. If `false`, returns numeric format like `"05/05/2023"`.
             *   `separator` (`string`, default `"/"`): Separator for numeric format.
@@ -71,7 +71,7 @@ Calculates the time difference between two timestamps and returns a human-readab
 
 #### 5. `createZuluStartDate(dateObj)`
 
-Creates a `Date` object representing the start of the day in UTC (Zulu time) based on the local time components of the input.
+Reinterprets the local time components of the input date as UTC (Zulu) time — the same wall-clock reading, pinned to a `+00:00` offset.
 
 *   **Arguments:**
     *   `dateObj` (`Date`): The local date object.

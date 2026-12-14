@@ -258,7 +258,7 @@ npm run test-date
 Formats a date object into a string in the format `MM-DD-YYYY`.
 
 *   **Arguments:**
-    *   `dateObject` (`Date` | `null`): The date object to format. If `null` or `undefined`, uses the current date.
+    *   `dateObject` (`Date` | `string` | `null`): The date to format. Date strings are parsed via `getDateTimeObject`. If `null` or `undefined`, uses the current date.
 *   **Returns:**
     *   `string`: The formatted date string (e.g., `"05-23-2023"`).
 
@@ -290,7 +290,7 @@ Extracts detailed components of a date and time, providing various helper method
         *   `time` (`string`): Current time in 12-hour format (e.g., `"03:30:45 PM"`).
         *   `getCurrentTime(byTwelve)` (`Function`):
             *   `byTwelve` (`boolean`, default `true`): If `false`, returns 24-hour format.
-            *   Returns: `string` (e.g., `"15:30:45"` or `"03:30:45 PM"`).
+            *   Returns: `string` (e.g., `"15:30:45"` or `"03:30:45 PM"`). Midnight is rendered as `12:xx:xx AM` and noon as `12:xx:xx PM`.
         *   `getCurrentDate(words, separator)` (`Function`):
             *   `words` (`boolean`, default `true`): If `true`, returns format like `"May 5, 2023"`. If `false`, returns numeric format like `"05/05/2023"`.
             *   `separator` (`string`, default `"/"`): Separator for numeric format.
@@ -312,7 +312,7 @@ Calculates the time difference between two timestamps and returns a human-readab
 
 #### 5. `createZuluStartDate(dateObj)`
 
-Creates a `Date` object representing the start of the day in UTC (Zulu time) based on the local time components of the input.
+Creates a `Date` object that reinterprets the local time components of the input date as UTC (Zulu) time — the same wall-clock reading, pinned to a `+00:00` offset.
 
 *   **Arguments:**
     *   `dateObj` (`Date`): The local date object.
@@ -562,6 +562,7 @@ This module provides a secure wrapper around Node.js `fs` and `path` operations.
 To ensure data safety and strict access control, all file system operations are governed by the `userAllowedPaths` configuration. If a requested path is not explicitly included in this list, or if the user lacks the necessary permission (read, write, delete, or execute) for that path, the function will immediately **throw an Error** with the message `"Denied Access Error"`.
 
 *   **No Silent Failures:** Functions will never return `undefined` or a failure object to indicate permission denial. This design choice ensures that security breaches are never accidentally ignored.
+*   **Boundary-Safe Path Containment:** A path is only considered "contained" in an allowed root when it is the root itself or a true child of it (i.e., the root followed by a path separator). A sibling like `F:/foobar` is **not** covered by a permission granted for `F:/foo`. On Windows, comparisons are case-insensitive.
 *   **Required Error Handling:** Consumers of this library **must** wrap their file system calls in `try/catch` blocks to handle potential permission errors gracefully.
 *   **Automatic Safe Path Resolution:** If no `userAllowedPaths` are provided (or an empty array is passed), the library automatically initializes a secure set of writable paths. This includes:
     *   The user's Home Directory.
@@ -1007,11 +1008,11 @@ Asynchronously deletes all files in a directory, optionally recursing into subdi
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
-    *   `recursive` (`boolean`): If `true`, deletes files in subdirectories too.
+    *   `recursive` (`boolean`, optional): If `true`, deletes files in subdirectories too. Defaults to `false` (recursion is explicit opt-in).
 *   **Returns:**
     *   `Promise<Object>`:
         *   On success: `{ status: "success", result: true, message: string }`
-        *   On failure: `{ status: "failed", result: false, message: string, errorMessages: Array<string> }`
+        *   On failure: `{ status: "failed", result: false, message: string, errorMessages: Array<string> }` (failures inside subdirectories are propagated to the overall result)
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "delete" permission.
 
@@ -1048,7 +1049,7 @@ Asynchronously deletes all empty files in a directory, optionally recursing.
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
-    *   `recursive` (`boolean`): If `true`, deletes empty files in subdirectories.
+    *   `recursive` (`boolean`, optional): If `true`, deletes empty files in subdirectories. Defaults to `false`.
 *   **Returns:**
     *   `Promise<Object>`:
         *   On success: `{ status: "success", result: true, message: string }`
@@ -1062,7 +1063,7 @@ Asynchronously deletes all empty directories in a directory, optionally recursin
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
-    *   `recursive` (`boolean`): If `true`, deletes empty directories in subdirectories.
+    *   `recursive` (`boolean`, optional): If `true`, deletes empty directories in subdirectories. Defaults to `false`.
 *   **Returns:**
     *   `Promise<Object>`:
         *   On success: `{ status: "success", result: true, message: string }`
@@ -1109,9 +1110,9 @@ Finds the first extension from a list that appears in the URL.
 Asynchronously creates a directory path if it does not exist.
 
 *   **Arguments:**
-    *   `...args` (`string`): Parts of the path to join and create.
+    *   `...args` (`string`): Parts of the path to join and create. (A single array of parts is also accepted.)
 *   **Returns:**
-    *   `Promise<string>`: The created directory path.
+    *   `Promise<string>`: The created directory path, normalized to forward slashes (`/`).
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "write" permission.
 
@@ -1142,18 +1143,19 @@ Generates a pseudo-unique string identifier (UUID-like).
 *   **Throws:**
     *   None.
 
-#### 2. `waitForCondition({ conditionCallback, onTrueCallback, messageCallback })`
+#### 2. `waitForCondition({ conditionCallback, onTrueCallback, messageCallback, timeout })`
 
-Polls a condition at a fixed interval (100ms) until it returns `true`, then executes a callback and resolves the promise.
+Polls a condition at a fixed interval (10ms) until it returns `true`, then executes a callback and resolves the promise. The wait is bounded: if the condition is not met within `timeout` milliseconds, polling stops and the promise resolves with a timed-out status (it never loops forever).
 
 *   **Arguments:**
-    *   `conditionCallback` (`Function`): A function that returns a boolean. If `true`, the waiting stops.
+    *   `conditionCallback` (`Function`): A function that returns a boolean (sync or async — Promises are awaited before evaluation). If `true`, the waiting stops.
     *   `onTrueCallback` (`Function`, optional): Executed once when the condition becomes true.
-    *   `messageCallback` (`Function`, optional): Executed periodically (every 100 loops) to allow for progress updates or logging.
+    *   `messageCallback` (`Function`, optional): Executed periodically (every 10 loops, i.e. roughly every 100ms) to allow for progress updates or logging.
+    *   `timeout` (`number`, optional): Maximum wait time in milliseconds (default `30000`).
 *   **Returns:**
-    *   `Promise<void>`: Resolves when the condition is met.
+    *   `Promise<Object>`: Resolves with `{ status: "success" }` when the condition is met, or `{ status: "timed out" }` if the timeout elapses first.
 *   **Throws:**
-    *   None. (The promise resolves silently if the condition is met).
+    *   None. (Failure to meet the condition is reported via the resolved status object).
 
 #### 3. `moderator(arr, callback, bulkCount)`
 
@@ -1164,7 +1166,7 @@ Processes an array in chunks (batches) to avoid blocking the event loop with lar
     *   `callback` (`Function`): An async function called for each chunk. Signature: `(chunk, firstIndex, lastIndex, globalIndex)`.
     *   `bulkCount` (`number`, optional): The size of each chunk (default `5`).
 *   **Returns:**
-    *   `Promise<void>`: Resolves when all chunks have been processed.
+    *   `Promise<Object>`: Resolves with `{ status: "success" }` when all chunks have been processed.
 *   **Throws:**
     *   None.
 
@@ -1195,15 +1197,15 @@ Formats an array of strings into a grammatically correct list (e.g., `"A, B, and
 *   **Throws:**
     *   None.
 
-#### 6. `getRandomNumber(initialIndex, limit)`
+#### 6. `getRandomNumber(min, max)`
 
-Generates a random integer within a range.
+Generates a random integer within the range `[min, max)`.
 
 *   **Arguments:**
-    *   `initialIndex` (`number`, optional): The lower bound (inclusive).
-    *   `limit` (`number`, optional): The upper bound (exclusive).
+    *   `min` (`number`, optional): The lower bound (inclusive). Default `0`.
+    *   `max` (`number`, optional): The upper bound (exclusive). Default `10`. (If `max < min`, the bounds are swapped.)
 *   **Returns:**
-    *   `number`: A random integer.
+    *   `number`: A random integer in `[min, max)`. For example, `getRandomNumber(5, 10)` returns values from `5` to `9`.
 *   **Throws:**
     *   None.
 
@@ -1299,12 +1301,12 @@ Creates a helper object to manage a JSON file. This helper automatically initial
 ###### `getSavedData()`
 Retrieves the data stored in the JSON file.
 *   **Returns:**
-    *   `Promise<Array>`: The array of objects stored in the file.
+    *   `Promise<Array | null>`: The array of objects stored in the file, or `null` if the file cannot be read (e.g., missing or unreadable).
 
 ###### `addData(data, newData)`
 Adds items to the stored array.
 *   **Arguments:**
-    *   `data` (`Array`): The items to add.
+    *   `data` (`Array` | `any`): The items to add — an array of items, or a single item (non-array values are wrapped automatically).
     *   `newData` (`boolean`, optional): If `true`, replaces the existing data with `data` instead of appending. If `false` (default), appends `data` to the existing array.
 *   **Returns:**
     *   `Promise<Object>`: A result object indicating success or failure (e.g., `{ status: "success", result: true }`).
@@ -1321,7 +1323,9 @@ Clears all data from the file by writing an empty array `[]`.
 This module provides utilities for interacting with the Node.js runtime and the operating system. It focuses on process management, system command execution with security checks, and platform-specific directory resolution.
 
 **Security Note:**
-The `runSystemCommand` function enforces a permission-based access control. It will only execute commands if the target directory is explicitly allowed in the `userAllowedPaths` configuration with `"execute"` permissions. If permissions are denied, it returns a resolved Promise with an error object instead of throwing, allowing for synchronous error handling.
+The `runSystemCommand` function enforces permission-based access control. It only executes commands if the target directory (canonicalized via `fs.realpathSync` to defeat symlink tricks) is explicitly allowed in the `userAllowedPaths` configuration with `"execute"` permissions. If permissions are denied, it returns a resolved Promise with an error object instead of throwing.
+
+Beyond permissions, the command itself is filtered: command chaining (`;`, `&&`, `|`, newlines) is rejected; banned binaries (e.g., `git`, `rm`, `sh`, `powershell`, `sudo`) are rejected; directory override flags (`--prefix`, `-g`, `--target`) and out-of-bounds paths (`..`, leading `/`, drive-rooted paths) are rejected; and finally the command and every argument must contain only `A-Z a-z 0-9 . _ - / \ , : + @ ~`, which excludes all shell metacharacters, so arguments cannot be interpreted as redirections or injections. On Windows the sanitized command runs as a single concatenated string through `cmd.exe` (required to resolve `.cmd`/`.bat` shims such as `npm`). The child process environment is stripped to `PATH` only, and commands are killed after 90 seconds.
 
 ### Testing the Module
 
@@ -1352,7 +1356,7 @@ Returns the platform-specific path for application data storage. This path is ty
     *   None.
 *   **Returns:**
     *   `string`: The absolute path to the application data directory.
-        *   **Windows:** `%LOCALAPPDATA%` (or `~/AppData/Local`).
+        *   **Windows:** `%APPDATA%` (or `~/AppData/Roaming`).
         *   **Linux:** `$XDG_CONFIG_HOME` (or `~/.config`).
         *   **macOS:** `~/Library/Application Support`.
 *   **Throws:**
@@ -1360,10 +1364,10 @@ Returns the platform-specific path for application data storage. This path is ty
 
 #### 3. `runSystemCommand(command, cwd)`
 
-Executes a system binary within a restricted working directory, verifying execution path boundaries, sanitizing arguments, and stripping environment variables to prevent host machine compromise.
+Executes a system command within a restricted working directory, verifying execution path boundaries, sanitizing arguments, and stripping environment variables to prevent host machine compromise. Commands are killed after a 90-second timeout.
 
 *   **Arguments:**
-    *   `command` (`string`): The shell command to execute (e.g., `"echo hello"`).
+    *   `command` (`string`): The command to execute (e.g., `"echo hello"`).
     *   `cwd` (`string`): The target working directory where the execution boundary should be enforced.
 *   **Returns:**
     *   `Promise<Object>`:  (All results resolve the Promise; there are no active rejections).
@@ -1371,39 +1375,27 @@ Executes a system binary within a restricted working directory, verifying execut
             ```javascript
             {
                 statusOk: true,
-                message: "Command Execution Successful...",
+                message: "Execution finished successfully within workspace boundaries.",
                 stdout: string,   // Standard output
-                stderr: string,   // Standard error (usually empty on success)
-                command: string   // The command executed
+                stderr: string    // Standard error (usually empty on success)
             }
             ```
-        *   **On Permission Denied:**
+        *   **On Any Failure (permission denied, invalid directory, security filter violation, banned binary/flag, non-zero exit, start failure, timeout):**
             ```javascript
             {
                 statusOk: false,
-                message: "Command Execution Failed: ...",
-                path: string,
-                allowedPaths: Array
-            }
-            ```
-        *   **On Execution Error:** (Rejected Promise)
-            ```javascript
-            {
-                statusOk: false,
-                message: "Command Execution Failed: ...",
-                stderr: string,
-                command: string
+                message: string,      // Why the command was blocked or failed
+                stderr?: string       // Captured stderr when the process ran and errored
             }
             ```
 *   **Throws:**
-    * None. (Errors are returned via the Promise rejection or the resolved error object).
+    * None. All failures are reported via the resolved error object.
     * Security Restrictions Enforced Automatically:
-    * Direct Execution Protocol: Bypasses the system shell (sh/cmd) to neutralize shell injection vectors.
-    * Physical Path Checking: Forces resolution of symbolic links and directory shortcuts via physical canonicalization before checking paths.
+    * Physical Path Checking: Forces resolution of symbolic links and directory shortcuts via physical canonicalization before checking permissions.
     * Command Chaining Block: Instantly rejects any payload utilizing tokens like ;, &&, or |.
-    * Binary Restrictions: Explicitly denies entry points for git, rm, shell interpreters (bash, powershell), or file view primitives (cat).
-    * Lifecycle Shield: Automatically appends --ignore-scripts to ecosystem installers (npm, yarn) to block embedded package malware execution hooks [npm Docs].
-    * Secret Masking: Overwrites global process.env properties to hide critical host credentials from the child runtime process context.
+    * Binary Restrictions: Explicitly denies entry points for git, rm, shell interpreters (sh, bash, cmd, powershell), and similar primitives.
+    * Argument Character Whitelist: After the filters above, the command and every argument may only contain `A-Z a-z 0-9 . _ - / \ , : + @ ~`. Shell metacharacters (`>`, `<`, `&`, `|`, `%`, quotes, etc.) cannot reach the shell, so arguments can never become redirections or injections. On Windows the sanitized command runs as one concatenated string through `cmd.exe` — required to resolve `.cmd`/`.bat` shims such as `npm` — without the DEP0190 args-concatenation hazard.
+    * Secret Masking: The child process environment is stripped to `PATH` only, hiding host credentials from the child runtime process context.
 
 
 ---
@@ -1499,12 +1491,12 @@ Converts an object into a human-readable string. It uses `toNormalString` to for
 
 #### 7. `isObjectUnique(obj, objectsArray, keys)`
 
-Checks if an object is unique within an array (i.e., it does not match any object in the array).
+Checks if an object is unique within an array — i.e., it does not match any object in the array. Matching means two objects are equal on **all** compared keys (the same comparison `isObjectInArray` performs), so an object that differs from every array item on at least one compared key is unique.
 
 *   **Arguments:**
     *   `obj` (`Object`): The object to check.
     *   `objectsArray` (`Array<Object>`): The array to compare against.
-    *   `keys` (`Array<string>`, optional): Specific keys to check for uniqueness. If empty, all keys are checked.
+    *   `keys` (`Array<string>`, optional): Specific keys to check for uniqueness. If empty, all keys of `obj` are checked.
 *   **Returns:**
     *   `boolean`: `true` if the object is unique; `false` if it matches an object in the array.
 *   **Throws:**
@@ -1549,7 +1541,7 @@ Compares two objects. It supports nested object comparison via dot notation and 
 
 #### 11. `assignProps(target, source)`
 
-Recursively assigns properties from `source` to `target`. If a property in `source` is an object and the corresponding property in `target` is not, it initializes it as an object before merging.
+Recursively assigns properties from `source` to `target`. If a property in `source` is an object (or array) and the corresponding property in `target` is not, it is initialized with the **same container type** as the source (`[]` for arrays, `{}` for objects) before merging. `null` is treated as a leaf value and assigned as-is (it is not replaced by an empty object). Mutates and returns `target`.
 
 *   **Arguments:**
     *   `target` (`Object`): The object to assign properties to.
@@ -1627,11 +1619,11 @@ Converts a formatted string (like `camelCase`, `kebab-case`, or `snake_case`) in
 *   **Arguments:**
     *   `str` (`string`): The input string.
     *   `previousFormat` (`string`, optional): The previous formatting style.
-        *   `"camel-case"` (default): e.g., `"helloWorld"` -> `"Hello World"`.
-        *   `"kebab-case"`: e.g., `"hello-world"` -> `"Hello World"`.
-        *   `"underscored"`: e.g., `"hello_world"` -> `"Hello World"`.
+        *   `"camel-case"` (default): e.g., `"helloWorld"` -> `"Hello world"`.
+        *   `"kebab-case"`: e.g., `"hello-world"` -> `"Hello world"`.
+        *   `"underscored"`: e.g., `"hello_world"` -> `"Hello world"`.
 *   **Returns:**
-    *   `string`: The normalised string (e.g., `"Hello World"`).
+    *   `string`: The normalised string (e.g., `"Hello world"`).
 *   **Throws:**
     *   None.
 

@@ -86,7 +86,7 @@ export default function getMcpTools(z, utils) {
     createZuluStartDate: {
       urlName: "create-zulu-start-date",
       title: "Create Zulu Start Date",
-      description: "Creates a Date object representing the start of the day in UTC (Zulu time) based on the local time components of the input date.",
+      description: "Reinterprets the local time components (year, month, day, hour, minute, second, ms) of the input date as UTC (Zulu) time, i.e. the same wall-clock time with a +00:00 offset.",
       inputSchema: z.object({
         date: z.string().describe("The local date object (Date)")
       }),
@@ -422,10 +422,10 @@ export default function getMcpTools(z, utils) {
       }),
       outputSchema: z.object({
         result: z.object({
+          nextMonthDateObject: z.any().describe("The first day of the month after the start date"),
           formattedStartDate: z.string().describe("ISO start date"),
-          formattedEndDate: z.string().describe("ISO end date"),
-          nextMonthDateObject: z.any().describe("The first day of the month after the end date")
-        })
+          formattedEndDate: z.string().describe("ISO end date")
+        }).describe("Date range object (start day is exclusive: ranges begin the day after the given start date)")
       }),
       metadata : {
         group : "date-utillities",
@@ -1065,7 +1065,13 @@ export default function getMcpTools(z, utils) {
         encoding: z.string().optional().default("utf8").describe("File encoding (default: 'utf8')")
       }),
       outputSchema: z.object({
-        result: z.boolean().describe("An object with properties like the name, fileType, parentDir, path and includedFiles -- if it is a directory.")
+        result: z.object({
+          name: z.string().describe("File name (extension stripped for files)"),
+          parentDir: z.string().describe("Parent directory path"),
+          fileType: z.string().describe("'directory' for directories, otherwise the file extension (e.g., '.png')"),
+          path: z.string().describe("The full path"),
+          includedFiles: z.array(z.any()).optional().describe("Recursive contents, only present for directories")
+        }).describe("An object with properties like the name, fileType, parentDir, path and includedFiles -- if it is a directory.")
       }),
       metadata : {
         group : "fs-file-utillities",
@@ -1473,7 +1479,7 @@ export default function getMcpTools(z, utils) {
         timeDelay: z.number().optional().default(7747).describe("The delay in milliseconds (default: 7747)")
       }),
       outputSchema: z.object({
-        result: z.null().describe("Resolves after the delay")
+        result: z.any().describe("Resolves after the delay (no value)")
       }),
       metadata : {
         group : "general-utillities",
@@ -1498,7 +1504,8 @@ export default function getMcpTools(z, utils) {
         group : "general-utillities",
       },
       handler: async ({ items, useAnd }) => {
-        return { content: [{ type: "text", text: utils.enumerate(items, useAnd) }] };
+        const result = utils.enumerate(items, useAnd);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     },
     getRandomNumber: {
@@ -1921,7 +1928,7 @@ export default function getMcpTools(z, utils) {
     toCapitalize: {
       urlName: "to-capitalize",
       title: "To Capitalize",
-      description: "Capitalizes the first letter of a string.",
+      description: "Capitalizes the first letter of a string and lowercases the rest.",
       inputSchema: z.object({
         str: z.string().describe("The input string")
       }),
@@ -1957,7 +1964,7 @@ export default function getMcpTools(z, utils) {
     toNormalString: {
       urlName: "to-normal-string",
       title: "To Normal String",
-      description: "Converts camelCase, snake_case, or kebab-case to normal string (title case with spaces).",
+      description: "Converts camelCase, snake_case, or kebab-case to a normal string with spaces (first letter capitalized, the rest lowercased).",
       inputSchema: z.object({
         str: z.string().describe("The input string"),
         previousFormat: z.enum(["camel-case", "underscored", "kebab-case"]).optional().describe("Previous format: 'camel-case', 'underscored', or 'kebab-case'")
@@ -2077,13 +2084,14 @@ export default function getMcpTools(z, utils) {
       }),
       outputSchema: z.object({
         result: z.object({
-          path: z.string().optional(),
-          query: z.record(z.any()).optional(),
-          protocol: z.string().optional(),
-          host: z.string().optional(),
-          hostname: z.string().optional()
-        }).describe("Object with path, query parameters, and URL components")
-      }),
+          queryObject: z.record(z.any()).describe("Parsed query parameters as an object"),
+          originalUrl: z.string().describe("The URL string as provided"),
+          origin: z.string().describe("Protocol + host (e.g., 'https://example.com')"),
+          pathName: z.string().describe("Path without leading slash (trailing slash if trailingSlash=true)"),
+          queryString: z.string().describe("Re-serialized query string from the parsed object"),
+          urlWithoutQueryString: z.string().describe("Origin + path, without the query string")
+        }).describe("Parsed URL components and query parameters")
+      }).nullable().describe("null if the URL is invalid"),
       metadata : {
         group : "url-utillities",
       },

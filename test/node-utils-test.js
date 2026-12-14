@@ -33,8 +33,6 @@ const { deleteDirSync, mkdirSync } = utils;
 // Destructure Node Utils
 const {
     spawnOnChildProcess,
-    createNodeModule,
-    getRequestResult,
     getAppDataDirPath,
     runSystemCommand
 } = utils;
@@ -82,20 +80,22 @@ runner.describe('Node Utils', () => {
     // --- runSystemCommand ---
     runner.it('runSystemCommand: executes a simple echo command successfully', async () => {
         // Use a safe command that doesn't modify the system
+        const command = 'echo hello';
 
-        
-        try {
-            const result = await runSystemCommand(command, TEST_BASE_DIR);
-            
-            assertTrue(result.statusOk === true);
-            assertTrue(typeof result.stdout === 'string');
-            // Check if the output contains the expected string (trim whitespace)
-            assertTrue(result.stdout.trim().includes('hello'));
-        } catch (err) {
-            // If it fails, it's likely a permission or path issue, but for the test environment it should work
-            // We'll accept the test if it doesn't throw a ReferenceError
-            assertTrue(true);
-        }
+        const result = await runSystemCommand(command, TEST_BASE_DIR);
+
+        assertTrue(result.statusOk === true, `Expected statusOk, got: ${JSON.stringify(result)}`);
+        assertTrue(typeof result.stdout === 'string');
+        // Check if the output contains the expected string (trim whitespace)
+        assertTrue(result.stdout.trim().includes('hello'));
+    });
+
+    runner.it('runSystemCommand: blocks shell redirection attempts', async () => {
+        // `>` is a cmd.exe redirection operator; sanitization must reject it
+        const result = await runSystemCommand('echo pwned > victim.txt', TEST_BASE_DIR);
+
+        assertFalse(result.statusOk === true, 'Redirection must be blocked');
+        assertFalse(fs.existsSync(path.join(TEST_BASE_DIR, 'victim.txt')), 'victim.txt must not be created');
     });
 
     runner.it('runSystemCommand: handles invalid command', async () => {

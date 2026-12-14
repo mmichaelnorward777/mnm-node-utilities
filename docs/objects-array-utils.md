@@ -89,12 +89,12 @@ Converts an object into a human-readable string. It uses `toNormalString` to for
 
 #### 7. `isObjectUnique(obj, objectsArray, keys)`
 
-Checks if an object is unique within an array (i.e., it does not match any object in the array).
+Checks if an object is unique within an array — i.e., it does not match any object in the array. Matching means two objects are equal on **all** compared keys (the same comparison `isObjectInArray` performs), so an object that differs from every array item on at least one compared key is unique.
 
 *   **Arguments:**
     *   `obj` (`Object`): The object to check.
     *   `objectsArray` (`Array<Object>`): The array to compare against.
-    *   `keys` (`Array<string>`, optional): Specific keys to check for uniqueness. If empty, all keys are checked.
+    *   `keys` (`Array<string>`, optional): Specific keys to check for uniqueness. If empty, all keys of `obj` are checked.
 *   **Returns:**
     *   `boolean`: `true` if the object is unique; `false` if it matches an object in the array.
 *   **Throws:**
@@ -139,7 +139,7 @@ Compares two objects. It supports nested object comparison via dot notation and 
 
 #### 11. `assignProps(target, source)`
 
-Recursively assigns properties from `source` to `target`. If a property in `source` is an object and the corresponding property in `target` is not, it initializes it as an object before merging.
+Recursively assigns properties from `source` to `target`. If a property in `source` is an object (or array) and the corresponding property in `target` is not, it is initialized with the **same container type** as the source (`[]` for arrays, `{}` for objects) before merging. `null` is treated as a leaf value and assigned as-is (it is not replaced by an empty object). Mutates and returns `target`.
 
 *   **Arguments:**
     *   `target` (`Object`): The object to assign properties to.

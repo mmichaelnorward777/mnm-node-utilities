@@ -156,10 +156,7 @@ export default function getUrlUtils()   {
             let url = new URL(urlString),
                 queryString = url.search.length ? url.search.slice(1) : "",
                 origin = url.origin.charAt(url.origin.length - 1) === "/" ? url.origin.slice(0, -1) : url.origin,
-                urlPath = url.pathname;
-
-            urlPath = urlPath.replace(origin, "").trim();
-            urlPath = url.pathname.split("/").filter(item => item.length > 0).join("/");
+                urlPath = url.pathname.split("/").filter(item => item.length > 0).join("/");
 
             let pathname = trailingSlash ? `${urlPath}/` : urlPath,
                 queryObject = queryStringToObject(queryString);

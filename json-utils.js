@@ -28,20 +28,26 @@ export default function getJsonUtils({ writeFileSync, fileExists, writeFile, rea
                     mkdirSync(this.targetPath);
                 }
                 if (!fileExists(this.filePath)) {
-                    let result = writeFileSync(this.filePath, `[]`);
-                    console.log(result);
+                    writeFileSync(this.filePath, `[]`);
                 }
             }
 
             async getSavedData() {
                 let readResult = await readFile(this.filePath);
+                // A failed read (missing/unreadable file) yields no data; report null instead
+                // of throwing a JSON parse error on undefined.
+                if (!readResult || !readResult.result) {
+                    return null;
+                }
                 return JSON.parse(readResult.data);
             }
 
             async addData(data, newData = false) {
-                let savedData = newData ? [] : await this.getSavedData();
+                // Accept a single item or an array of items.
+                let savedData = newData ? [] : (await this.getSavedData() || []);
+                let items = Array.isArray(data) ? data : [data];
 
-                return await writeFile(this.filePath, JSON.stringify([...savedData, ...data], null, 4))
+                return await writeFile(this.filePath, JSON.stringify([...savedData, ...items], null, 4))
             }
 
             async clearData() {

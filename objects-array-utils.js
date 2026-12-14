@@ -92,22 +92,9 @@ export default function getObjectArrayUtils({toNormalString, objectToDotNotation
     }
 
     function isObjectUnique(obj, objectsArray, keys = []) {
-        let overAllResults = [];
-        for (let object of objectsArray) {
-            let results = [];
-            if (keys.length) {
-                for (let key of keys) {
-                    results.push(obj[key] !== object[key]);
-                }
-            } else {
-                for (let key in obj) {
-                    results.push(obj[key] !== object[key]);
-                }
-            }
-
-            overAllResults.push(results.every(res => res));
-        }
-        return overAllResults.every(res => res);
+        // Unique means: no object in the array matches `obj` on all compared keys
+        // (the same comparison `isObjectInArray` performs).
+        return !isObjectInArray(obj, objectsArray, keys);
     }
 
     function filterUnlistedObjects(localObjects, allObjects, keys = []) {
@@ -158,10 +145,12 @@ export default function getObjectArrayUtils({toNormalString, objectToDotNotation
 
         for (let prop in source) {
 
-            if (typeof source[prop] === "object") {
+            // null is typeof "object" but must be treated as a leaf value.
+            if (source[prop] !== null && typeof source[prop] === "object") {
 
-                if (typeof target[prop] !== "object") {
-                    target[prop] = {};
+                if (target[prop] === null || typeof target[prop] !== "object") {
+                    // Initialize with the same container type as the source (array vs object).
+                    target[prop] = Array.isArray(source[prop]) ? [] : {};
                 }
 
                 target[prop] = assignProps(target[prop], source[prop]);

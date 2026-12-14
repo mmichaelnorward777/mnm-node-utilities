@@ -47,14 +47,14 @@ Capitalizes the first letter of every word in a string.
 
 #### 4. `toNormalString(str, previousFormat)`
 
-Converts a formatted string (like `camelCase`, `kebab-case`, or `snake_case`) into a readable "Normal Case" string with spaces.
+Converts a formatted string (like `camelCase`, `kebab-case`, or `snake_case`) into a readable string with spaces: the words are separated, and the result is capitalized like a sentence (only the first letter is uppercased; the rest is lowercased).
 
 *   **Arguments:**
     *   `str` (`string`): The input string.
     *   `previousFormat` (`string`, optional): The previous formatting style.
-        *   `"camel-case"` (default): e.g., `"helloWorld"` -> `"Hello World"`.
-        *   `"kebab-case"`: e.g., `"hello-world"` -> `"Hello World"`.
-        *   `"underscored"`: e.g., `"hello_world"` -> `"Hello World"`.
+        *   `"camel-case"` (default): e.g., `"helloWorld"` -> `"Hello world"`.
+        *   `"kebab-case"`: e.g., `"hello-world"` -> `"Hello world"`.
+        *   `"underscored"`: e.g., `"hello_world"` -> `"Hello world"`.
 *   **Returns:**
     *   `string`: The normalised string (e.g., `"Hello World"`).
 *   **Throws:**

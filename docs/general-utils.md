@@ -23,18 +23,19 @@ Generates a pseudo-unique string identifier (UUID-like).
 *   **Throws:**
     *   None.
 
-#### 2. `waitForCondition({ conditionCallback, onTrueCallback, messageCallback })`
+#### 2. `waitForCondition({ conditionCallback, onTrueCallback, messageCallback, timeout })`
 
-Polls a condition at a fixed interval (100ms) until it returns `true`, then executes a callback and resolves the promise.
+Polls a condition at a fixed interval (10ms) until it returns `true`, then executes a callback and resolves the promise. The wait is bounded: if the condition is not met within `timeout` milliseconds, polling stops and the promise resolves with a timed-out status (it never loops forever).
 
 *   **Arguments:**
-    *   `conditionCallback` (`Function`): A function that returns a boolean. If `true`, the waiting stops.
+    *   `conditionCallback` (`Function`): A function that returns a boolean (sync or async — Promises are awaited before evaluation). If `true`, the waiting stops.
     *   `onTrueCallback` (`Function`, optional): Executed once when the condition becomes true.
-    *   `messageCallback` (`Function`, optional): Executed periodically (every 100 loops) to allow for progress updates or logging.
+    *   `messageCallback` (`Function`, optional): Executed periodically (every 10 loops, i.e. roughly every 100ms) to allow for progress updates or logging.
+    *   `timeout` (`number`, optional): Maximum wait time in milliseconds (default `30000`).
 *   **Returns:**
-    *   `Promise<void>`: Resolves when the condition is met.
+    *   `Promise<Object>`: Resolves with `{ status: "success" }` when the condition is met, or `{ status: "timed out" }` if the timeout elapses first.
 *   **Throws:**
-    *   None. (The promise resolves silently if the condition is met).
+    *   None. (Failure to meet the condition is reported via the resolved status object).
 
 #### 3. `moderator(arr, callback, bulkCount)`
 
@@ -45,7 +46,7 @@ Processes an array in chunks (batches) to avoid blocking the event loop with lar
     *   `callback` (`Function`): An async function called for each chunk. Signature: `(chunk, firstIndex, lastIndex, globalIndex)`.
     *   `bulkCount` (`number`, optional): The size of each chunk (default `5`).
 *   **Returns:**
-    *   `Promise<void>`: Resolves when all chunks have been processed.
+    *   `Promise<Object>`: Resolves with `{ status: "success" }` when all chunks have been processed.
 *   **Throws:**
     *   None.
 
@@ -76,15 +77,15 @@ Formats an array of strings into a grammatically correct list (e.g., `"A, B, and
 *   **Throws:**
     *   None.
 
-#### 6. `getRandomNumber(initialIndex, limit)`
+#### 6. `getRandomNumber(min, max)`
 
-Generates a random integer within a range.
+Generates a random integer within the range `[min, max)`.
 
 *   **Arguments:**
-    *   `initialIndex` (`number`, optional): The lower bound (inclusive).
-    *   `limit` (`number`, optional): The upper bound (exclusive).
+    *   `min` (`number`, optional): The lower bound (inclusive). Default `0`.
+    *   `max` (`number`, optional): The upper bound (exclusive). Default `10`. (If `max < min`, the bounds are swapped.)
 *   **Returns:**
-    *   `number`: A random integer.
+    *   `number`: A random integer in `[min, max)`. For example, `getRandomNumber(5, 10)` returns values from `5` to `9`.
 *   **Throws:**
     *   None.
 

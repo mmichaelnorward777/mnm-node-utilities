@@ -19,7 +19,7 @@ export default function getSafeWritablePaths() {
     switch (platform) {
         case 'win32':
             // Windows AppData (Roaming)
-            appData = process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming'); [1];
+            appData = process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
             break;
 
         case 'darwin':

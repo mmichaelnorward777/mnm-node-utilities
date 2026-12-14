@@ -43,12 +43,12 @@ Creates a helper object to manage a JSON file. This helper automatically initial
 ###### `getSavedData()`
 Retrieves the data stored in the JSON file.
 *   **Returns:**
-    *   `Promise<Array>`: The array of objects stored in the file.
+    *   `Promise<Array | null>`: The array of objects stored in the file, or `null` if the file cannot be read (e.g., missing or unreadable).
 
 ###### `addData(data, newData)`
 Adds items to the stored array.
 *   **Arguments:**
-    *   `data` (`Array`): The items to add.
+    *   `data` (`Array` | `any`): The items to add — an array of items, or a single item (non-array values are wrapped automatically).
     *   `newData` (`boolean`, optional): If `true`, replaces the existing data with `data` instead of appending. If `false` (default), appends `data` to the existing array.
 *   **Returns:**
     *   `Promise<Object>`: A result object indicating success or failure (e.g., `{ status: "success", result: true }`).

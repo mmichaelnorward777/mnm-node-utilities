@@ -75,7 +75,7 @@ Calculates the time difference between two timestamps.
 
 ### 5. `createZuluStartDate`
 
-Creates a Date object representing the start of the day in UTC (Zulu time).
+Reinterprets the local time components of the input date as UTC (Zulu) time — the same wall-clock reading with a `+00:00` offset.
 
 - **Tool Name:** `create-zulu-start-date`
 - **Arguments:**
@@ -781,36 +781,36 @@ Replaces all backslashes with forward slashes.
 
 ### 8. `debounce`
 
-Creates a debounced function.
+Replaces a registered callback with its debounced version (the callback must first be registered via `register-callback`).
 
 - **Tool Name:** `debounce`
 - **Arguments:**
-  - `fn` (`Function`): Function to debounce
+  - `fnId` (`string`): ID of the registered callback to debounce
   - `delay` (`number`, optional): Delay in ms (default: `2500`)
-- **Returns:** `Function` - Debounced function
+- **Returns:** `Object` - `{ status: "debounced" | "failed", fnId, delay }`
 
 ### 9. `waitForCondition`
 
-Polls a condition until it returns true.
+Polls a registered condition callback (at 10ms intervals) until it returns true, then optionally runs a success callback. Bounded by `timeout`.
 
 - **Tool Name:** `wait-for-condition`
 - **Arguments:**
-  - `conditionCallback` (`Function`): Returns boolean
-  - `onTrueCallback` (`Function`, optional): Executed when condition is true
-  - `messageCallback` (`Function`, optional): Periodic progress updates
-  - `timeout` (`number`, optional): Max wait time in ms
-- **Returns:** `null` - Resolves when condition is met
+  - `conditionId` (`string`): ID of the registered condition callback (must return boolean; sync or async)
+  - `onTrueId` (`string`, optional): ID of the registered success callback
+  - `messageId` (`string`, optional): ID of the registered progress callback (runs every 10 loops)
+  - `timeout` (`number`, optional): Max wait time in ms (default: `30000`)
+- **Returns:** `Object` - `{ status: "success" | "timed out" }`
 
 ### 10. `moderator`
 
-Processes an array in chunks to avoid blocking the event loop.
+Processes an array in chunks using a registered callback to avoid blocking the event loop.
 
 - **Tool Name:** `moderator`
 - **Arguments:**
   - `arr` (`Array`): Array to process
-  - `callback` (`Function`): Async function for each chunk
+  - `callbackId` (`string`): ID of the registered async callback, signature `(chunk, firstIndex, lastIndex, globalIndex)`
   - `bulkCount` (`number`, optional): Chunk size (default: `5`)
-- **Returns:** `null` - Resolves when all chunks processed
+- **Returns:** `Object` - `{ status: string }` processing completion status
 
 ---
 
@@ -1032,7 +1032,7 @@ Converts camelCase, snake_case, or kebab-case to normal string.
 - **Arguments:**
   - `str` (`string`): Input string
   - `previousFormat` (`'camel-case'` | `'underscored'` | `'kebab-case'`, optional): Previous format
-- **Returns:** `string` - Normal string (e.g., `'Hello World'`)
+- **Returns:** `string` - Normal string (first letter capitalized, rest lowercased, e.g., `'Hello world'`)
 
 ### 5. `getInitials`
 
@@ -1093,7 +1093,7 @@ Parses a URL and extracts query parameters as an object.
 - **Arguments:**
   - `urlString` (`string`): Full URL
   - `trailingSlash` (`boolean`, optional): Add trailing slash
-- **Returns:** `Object` - `{ path, query, protocol, host, hostname }`
+- **Returns:** `Object` | `null` - `{ queryObject, originalUrl, origin, pathName, queryString, urlWithoutQueryString }`, or `null` if the URL is invalid
 
 ### 5. `objectToDotNotation`
 

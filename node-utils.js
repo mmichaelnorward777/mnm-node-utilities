@@ -40,11 +40,17 @@ export default function getNodeUtils({ checkDirPathPermissions, getUserAllowedPa
 
     function getAppDataDirPath() {
         const platform = os.platform();
-        if (platform === 'win32') return process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+        if (platform === 'win32') return process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
         if (platform === 'linux') return process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
         if (platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support');
         throw new Error(`Unsupported platform: ${platform}`);
     }
+
+    // Whitelist for command tokens. After the chain/flag/bounds checks, every token
+    // must contain ONLY these characters, which excludes all cmd.exe/shell
+    // metacharacters ( > < ^ & | % " ' ! $ * ? ( ) ` ; # ). With this guarantee the
+    // tokens can be safely concatenated into a single command string.
+    const SAFE_TOKEN = /^[A-Za-z0-9._\-\/\\,:+@~]+$/;
 
     function runSystemCommand(command, cwd) {
         return new Promise((resolve) => {
@@ -115,25 +121,48 @@ export default function getNodeUtils({ checkDirPathPermissions, getUserAllowedPa
                     }
                 }
 
-                // 7. Secure Local Execution Routing using Spawn with Shell support enabled
+                // 7. Sanitize: the command and every argument must match a strict
+                //    whitelist, guaranteeing no shell metacharacters can reach the shell.
+                //    (Without this, arguments like `> file.txt` become shell redirections
+                //    once concatenated with shell:true — and Node's DEP0190 warns about
+                //    exactly this concatenation risk.)
+                if (!SAFE_TOKEN.test(cmd) || args.some(arg => !SAFE_TOKEN.test(arg))) {
+                    return resolve({
+                        statusOk: false,
+                        message: "Security Filter Violation: Command or arguments contain prohibited characters. Only letters, digits and the characters . _ - / \\ , : + @ ~ are allowed."
+                    });
+                }
+
+                // 8. Secure Local Execution Routing
                 const platform = os.platform();
                 const isWindows = platform === 'win32';
-                
+
                 // Build a restrictive environment PATH that actually includes typical Node installation paths
                 // Unix often needs /usr/local/bin for npm/node binaries
                 const safePathEnv = isWindows 
                     ? 'C:\\Windows\\system32;C:\\Windows;C:\\Program Files\\nodejs' 
                     : '/usr/bin:/bin:/usr/local/bin';
 
-                // Use spawn with shell: true so Windows uses cmd.exe automatically and Unix processes .cmd extensions
-                const child = spawn(cmd, args, {
-                    cwd: realCwd,
-                    shell: isWindows, // Cross-platform safety flag for finding window executables (.cmd, .bat)
-                    timeout: 90000,   // 1.5 minute cutoff threshold allocation
-                    env: {
-                        PATH: process.env.PATH || safePathEnv // Inherit global path so node/npm binaries are mapped accurately
-                    }
-                });
+                // On Windows use cmd.exe via shell:true (needed to resolve .cmd/.bat shims
+                // like npm). Because every token passed the whitelist above, we can pass a
+                // single pre-joined command string — no args array, so no DEP0190 and no
+                // injection surface. On Unix spawn without a shell and pass args verbatim.
+                const child = isWindows
+                    ? spawn([cmd, ...args].join(' '), {
+                        cwd: realCwd,
+                        shell: true,
+                        timeout: 90000,   // 1.5 minute cutoff threshold allocation
+                        env: {
+                            PATH: process.env.PATH || safePathEnv // Inherit global path so node/npm binaries are mapped accurately
+                        }
+                    })
+                    : spawn(cmd, args, {
+                        cwd: realCwd,
+                        timeout: 90000,   // 1.5 minute cutoff threshold allocation
+                        env: {
+                            PATH: process.env.PATH || safePathEnv // Inherit global path so node/npm binaries are mapped accurately
+                        }
+                    });
 
                 let stdout = '';
                 let stderr = '';

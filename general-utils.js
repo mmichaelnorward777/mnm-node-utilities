@@ -10,18 +10,39 @@ export default function getGeneralUtils()   {
         });
     }
 
-    async function waitForCondition({ conditionCallback, onTrueCallback, messageCallback }) {
+    async function waitForCondition({ conditionCallback, onTrueCallback, messageCallback, timeout = 30000 }) {
         conditionCallback = conditionCallback ? conditionCallback : () => true;
         messageCallback = messageCallback ? messageCallback : () => {};
         onTrueCallback = onTrueCallback ? onTrueCallback : () => {};
-        await new Promise(resolve => {
+        return await new Promise(resolve => {
             messageCallback();
             let i = 0,
-                interval = setInterval(() => {
-                    if (conditionCallback()) {
-                        onTrueCallback();
+                start = Date.now(),
+                evaluating = false,
+                interval = setInterval(async () => {
+                    // Support both sync and async condition callbacks (Promises are
+                    // awaited before evaluation; `evaluating` prevents overlapping ticks).
+                    if (evaluating) {
+                        return;
+                    }
+                    evaluating = true;
+                    let met = false;
+                    try {
+                        met = await conditionCallback();
+                    } finally {
+                        evaluating = false;
+                    }
+                    if (met) {
                         clearInterval(interval);
-                        resolve();
+                        onTrueCallback();
+                        resolve({ status: "success" });
+                        return;
+                    }
+                    if (Date.now() - start >= timeout) {
+                        // Bounded wait: never poll forever if the condition is never met.
+                        clearInterval(interval);
+                        resolve({ status: "timed out" });
+                        return;
                     }
                     if (i === 10) {
                         messageCallback();
@@ -63,6 +84,7 @@ export default function getGeneralUtils()   {
         }
 
         await execute();
+        return { status: "success" };
     }
 
     async function slowDown(timeDelay = false) {
@@ -83,8 +105,12 @@ export default function getGeneralUtils()   {
         }
     }
 
-    function getRandomNumber(initialIndex = 0, limit = 10) {
-        return Math.floor(Math.random() * limit) + initialIndex;
+    function getRandomNumber(min = 0, max = 10) {
+        // Returns a random integer in [min, max) — the upper bound is exclusive.
+        if (max < min) {
+            [min, max] = [max, min];
+        }
+        return Math.floor(Math.random() * (max - min)) + min;
     }
 
     const replaceWithForwardSlash = (str) => {

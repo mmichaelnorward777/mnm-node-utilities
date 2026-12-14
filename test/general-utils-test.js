@@ -56,12 +56,14 @@ runner.describe('General Utils', () => {
         assertEqual(counter, 10);
     });
 
-    runner.it('waitForCondition: throws/timeout if condition never met (optional safety check)', async () => {
-        // This test might take time if the default timeout is high. 
-        // The current implementation loops 100 times with 100ms interval = 10 seconds max.
-        // We will skip the timeout failure test for speed in this suite, 
-        // as the happy path is covered above.
-        assertTrue(true); 
+    runner.it('waitForCondition: times out if condition never met', async () => {
+        // Bounded wait: a never-true condition must resolve with status "timed out",
+        // not poll forever (regression test for the old infinite loop).
+        const result = await waitForCondition({
+            conditionCallback: () => false,
+            timeout: 100
+        });
+        assertEqual(result.status, "timed out");
     });
 
 
@@ -138,8 +140,9 @@ runner.describe('General Utils', () => {
     });
 
     runner.it('getRandomNumber: handles offset', () => {
+        // Semantics are [min, max): getRandomNumber(5, 10) -> 5..9
         const num = getRandomNumber(5, 10);
-        assertTrue(num >= 5 && num < 15);
+        assertTrue(num >= 5 && num < 10);
     });
 
 

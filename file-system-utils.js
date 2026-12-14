@@ -48,7 +48,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
             userAllowedPaths = getSafeWritablePaths().map(item => {
                 return {
                     path : item.path,
-                    permissions : "rwdx", // defaults to read only
+                    permissions : "rwdx", // auto-detected safe writable paths get full permissions
                 }
             });
         }
@@ -75,10 +75,11 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                 let absolutePath = path.resolve(pathItem.path).replace(/\\/g, "/");
                 if(isDirectoryNsVersion(absolutePath))   {
                     dirPath = absolutePath;
-                    readPermission = pathItem.permissions.includes("r");
-                    writePermission = pathItem.permissions.includes("w");
-                    deletePermission = pathItem.permissions.includes("d");
-                    executePermission = pathItem.permissions.includes("x");
+                    let permissions = typeof pathItem.permissions === "string" ? pathItem.permissions : "";
+                    readPermission = permissions.includes("r");
+                    writePermission = permissions.includes("w");
+                    deletePermission = permissions.includes("d");
+                    executePermission = permissions.includes("x");
                 } else  {
                     obj = false;
                 }
@@ -148,20 +149,22 @@ export default function getFileSystemUtils({userAllowedPaths})    {
 
     function isPathContained(parentPath, targetPath, permissionType) {
         
-        const resolvedParent = path.resolve(parentPath).replace(/\\/gi, "/"); // fs.realpathSync(path.resolve(parentPath));
-        const resolvedTarget = path.resolve(targetPath).replace(/\\/gi, "/"); // fs.realpathSync();
+        const normalize = (p) => {
+            const resolved = path.resolve(p).replace(/\\/gi, "/");
+            // Windows paths are case-insensitive; compare case-insensitively there.
+            return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+        };
 
-        // const resolvedParent = fs.realpathSync(path.resolve(parentPath));
-        // const resolvedTarget = fs.realpathSync(targetPath);
+        const resolvedParent = normalize(parentPath);
+        const resolvedTarget = normalize(targetPath);
 
         // Exact match
         if (resolvedTarget === resolvedParent) {
             return true;
         }
-        // Child path match
-        return resolvedTarget.startsWith(
-            resolvedParent
-        );
+        // Child path match (boundary-safe: "F:/foo" must NOT contain "F:/foobar")
+        const parentPrefix = resolvedParent.endsWith("/") ? resolvedParent : `${resolvedParent}/`;
+        return resolvedTarget.startsWith(parentPrefix);
     }
 
     function getUserFsPermission(dirPath, permissionType)   {
@@ -234,9 +237,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         "json": "application/json",
         "jsonld": "application/ld+json",
         "mid": "audio/midi",
-        "mid": "audio/x-midi",
         "midi": "audio/midi",
-        "midi": "audio/x-midi",
         "mjs": "text/javascript",
         "mp3": "audio/mpeg",
         "mp4": "video/mp4",
@@ -277,13 +278,10 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         "xls": "application/vnd.ms-excel",
         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "xml": "application/xml",
-        "xml": "text/xml",
         "xul": "application/vnd.mozilla.xul+xml",
         "zip": "application/zip",
         "3gp": "video/3gpp",
-        "3gp": "audio/3gpp",
         "3g2": "video/3gpp2",
-        "3g2": "audio/3gpp2",
         "7z": "application/x-7z-compressed"
     };
 
@@ -402,7 +400,8 @@ export default function getFileSystemUtils({userAllowedPaths})    {
 
         try {
             let result = await fs.promises.mkdir(dirPath, options);
-            if (!fileExists(dirPath)) throw Error(`We are unsuccessful in creating the folder directory for "${dirPath}".`)
+            // Verify creation without a second permission round-trip (write-only grants are valid here).
+            if (!fs.existsSync(dirPath)) throw Error(`We are unsuccessful in creating the folder directory for "${dirPath}".`)
             return {
                 status: "success",
                 result: true,
@@ -624,7 +623,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         } catch (err) {
             return {
                 result: false,
-                status: "false",
+                status: "failed",
                 message: `We weren't successful in deleting the file : ${filePath}`,
                 reason: err.message,
             }
@@ -804,7 +803,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         }
         for (let file of allFiles) {
             if (isDirectory(file.path) && !excludedFolders.includes(file.name)) {
-                let files = await getAllFilesRecursively(file.path);
+                let files = await getAllFilesRecursively(file.path, excludedFolders);
                 file.includedFiles.push(...files);
             }
         }
@@ -828,7 +827,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         }
         for (let file of allFiles) {
             if (isDirectory(file.path) && !excludedFolders.includes(file.name)) {
-                let files = getAllFilesRecursivelySync(file.path);
+                let files = getAllFilesRecursivelySync(file.path, excludedFolders);
                 file.includedFiles.push(...files);
             }
         }
@@ -836,7 +835,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         return allFiles;
     }
 
-    async function deleteAllFilesInDirPath(dirPath, recursive = true) {
+    async function deleteAllFilesInDirPath(dirPath, recursive = false) {
 
         if(!checkDirPathPermissions(dirPath, "delete")) {
             getDeniedError();
@@ -861,6 +860,10 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                     }
                 } else if (isDirectory(subPath) && recursive) {
                     let resultObject = await deleteAllFilesInDirPath(subPath, recursive);
+                    if (!resultObject.result) {
+                        // surface nested failures so the overall result is not a false success
+                        results.push(false);
+                    }
                     if (resultObject.errorMessages) {
                         errorMessages.push(...resultObject.errorMessages);
                     }
@@ -940,21 +943,21 @@ export default function getFileSystemUtils({userAllowedPaths})    {
 
         let resultsObject = await deleteAllFilesInDirPath(dirPath, true),
             resultsObject2 = await deleteAllDirsInDirPath(dirPath, { recursive: true }),
-            finalResult = !resultsObject.result && !resultsObject2.result ? {
-                result: false,
-                status: "failed",
-                errorMessages: resultsObject.errorMessages ? resultsObject.errorMessages : [],
-            } : {
+            errorMessages = [...(resultsObject.errorMessages || []), ...(resultsObject2.errorMessages || [])],
+            finalResult = resultsObject.result && resultsObject2.result ? {
                 result: true,
                 status: "success",
                 message: `We have successfully deleted everything inside this directory : ${dirPath}`,
+            } : {
+                result: false,
+                status: "failed",
+                errorMessages,
             };
-        !finalResult.result && resultsObject2.errorMessages ? finalResult.push(...resultsObject2.errorMessages) : null;
 
         return finalResult;
     }
 
-    async function deleteAllEmptyFilesInDirectory(dirPath, recursive) {
+    async function deleteAllEmptyFilesInDirectory(dirPath, recursive = false) {
 
         if(!checkDirPathPermissions(dirPath, "delete")) {
             getDeniedError();
@@ -984,7 +987,11 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                 } else if (isDirectory(filePath) && recursive) {
                     let resultsObject = await deleteAllEmptyFilesInDirectory(filePath, recursive);
                     if (!resultsObject.result) {
-                        errorMessages.push(...resultsObject.errorMessages);
+                        // surface nested failures so the overall result is not a false success
+                        results.push(false);
+                        if (resultsObject.errorMessages) {
+                            errorMessages.push(...resultsObject.errorMessages);
+                        }
                     }
                 }
             }
@@ -1009,7 +1016,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         }
     }
 
-    async function deleteAllEmptyDirsInDirectory(dirPath, recursive) {
+    async function deleteAllEmptyDirsInDirectory(dirPath, recursive = false) {
 
         if(!checkDirPathPermissions(dirPath, "delete")) {
             getDeniedError();
@@ -1041,7 +1048,11 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                         if (recursive) {
                             let resultsObject = await deleteAllEmptyDirsInDirectory(filePath, recursive);
                             if (!resultsObject.result) {
-                                errorMessages.push(...resultsObject.errorMessages);
+                                // surface nested failures so the overall result is not a false success
+                                results.push(false);
+                                if (resultsObject.errorMessages) {
+                                    errorMessages.push(...resultsObject.errorMessages);
+                                }
                             }
                             if (await isDirectoryEmpty(filePath)) {
                                 await deleteDir(filePath, { recursive });

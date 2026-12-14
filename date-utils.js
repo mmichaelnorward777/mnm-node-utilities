@@ -1,7 +1,8 @@
 export default function getDateUtils()  {
 
     function formattedDate(dateObject) {
-        let dt = dateObject ? dateObject : new Date(),
+        // Accepts a Date, a date string (parsed via getDateTimeObject), or nothing (now).
+        let dt = dateObject instanceof Date ? dateObject : (dateObject ? getDateTimeObject(dateObject) : new Date()),
             year = dt.getFullYear(),
             date = function () {
                 let num = dt.getDate();
@@ -22,10 +23,8 @@ export default function getDateUtils()  {
                 dtObj = dateTime;
             }  else if(typeof dateTime === "number")    {
                 dtObj = new Date(dateTime);
-            } else if (dateTime && dateTime.includes("-")) {
+            } else if (typeof dateTime === "string" && dateTime.includes("-")) {
                 dtObj = new Date(`${dateTime}`);
-            } else if (dateTime && typeof dateTime === "number") {
-                dtObj = new Date(dateTime);
             }
 
             // dtObj.getPrototype
@@ -50,17 +49,19 @@ export default function getDateUtils()  {
             year = dateTime.getFullYear(),
             day = days[dateTime.getDay()],
             getCurrentTime = function (byTwelve = true) {
-                let hours = function () {
+                let rawHours = dateTime.getHours(),
+                    hours = function () {
                         if (byTwelve) {
-                            let twelveHourFormat = dateTime.getHours() > 12 ? dateTime.getHours() % 12 : dateTime.getHours();
+                            // 12-hour clock: midnight -> 12 AM, noon -> 12 PM
+                            let twelveHourFormat = rawHours % 12 === 0 ? 12 : rawHours % 12;
                             return twelveHourFormat < 10 ? `0${twelveHourFormat}` : twelveHourFormat;
                         } else {
-                            return dateTime.getHours();
+                            return rawHours;
                         }
                     }(),
                     minutes = dateTime.getMinutes() < 10 ? `0${dateTime.getMinutes()}` : dateTime.getMinutes(),
                     seconds = dateTime.getSeconds() < 10 ? `0${dateTime.getSeconds()}` : dateTime.getSeconds(),
-                    halfOfDay = dateTime.getHours() > 12 ? "PM" : "AM";
+                    halfOfDay = rawHours >= 12 ? "PM" : "AM";
 
                 return byTwelve ? `${hours}:${minutes}:${seconds} ${halfOfDay}` : `${hours}:${minutes}:${seconds}`;
             },
@@ -292,11 +293,9 @@ export default function getDateUtils()  {
     }
 
     function getNumberOfDaysOfMonth(dateObj) {
-        let date = new Date(dateObj),
-            nextMonthDate = getNextMonth(date),
-            numberOfDays = new Date(nextMonthDate.getTime() - (1000 * 60 * 60 * 24)).getDate();
-
-        return numberOfDays;
+        let date = new Date(dateObj);
+        // Day 0 of the next month is the last day of this month — DST-safe.
+        return new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
     }
 
     function getFormattedDateStr(scheduledDateObj) {

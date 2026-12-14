@@ -486,6 +486,7 @@ runner.describe('File System Utils', () => {
         mkdirSync(path.join(testDir, "sub"));
         
         const res = await deleteAllInDirPath(testDir);
+        assertEqual(res.status, "success");
         // Note: deleteAllInDirPath deletes files and dirs inside, but usually not the root dir itself unless specified.
         // However, our implementation deletes content. Let's verify content is empty.
         assertTrue(isDirectory(testDir));
@@ -566,7 +567,8 @@ runner.describe('File System Utils', () => {
     runner.it('createDirPath: creates dir if not exists', async () => {
         const testDir = getTestDir("createDirPath");
         const res = await createDirPath(testDir);
-        assertEqual(res, testDir);
+        // createDirPath normalizes returned paths to forward slashes
+        assertEqual(res, testDir.replace(/\\/g, "/"));
         assertTrue(isDirectory(testDir));
         cleanupDir(testDir);
     });

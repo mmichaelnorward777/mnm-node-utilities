@@ -7,6 +7,7 @@ This module provides a secure wrapper around Node.js `fs` and `path` operations.
 To ensure data safety and strict access control, all file system operations are governed by the `userAllowedPaths` configuration. If a requested path is not explicitly included in this list, or if the user lacks the necessary permission (read, write, delete, or execute) for that path, the function will immediately **throw an Error** with the message `"Denied Access Error"`.
 
 *   **No Silent Failures:** Functions will never return `undefined` or a failure object to indicate permission denial. This design choice ensures that security breaches are never accidentally ignored.
+*   **Boundary-Safe Path Containment:** A path is only considered "contained" in an allowed root when it is the root itself or a true child of it (i.e., the root followed by a path separator). A sibling like `F:/foobar` is **not** covered by a permission granted for `F:/foo`. On Windows, comparisons are case-insensitive.
 *   **Required Error Handling:** Consumers of this library **must** wrap their file system calls in `try/catch` blocks to handle potential permission errors gracefully.
 *   **Automatic Safe Path Resolution:** If no `userAllowedPaths` are provided (or an empty array is passed), the library automatically initializes a secure set of writable paths. This includes:
     *   The user's Home Directory.
@@ -452,11 +453,11 @@ Asynchronously deletes all files in a directory, optionally recursing into subdi
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
-    *   `recursive` (`boolean`): If `true`, deletes files in subdirectories too.
+    *   `recursive` (`boolean`, optional): If `true`, deletes files in subdirectories too. Defaults to `false` (recursion is explicit opt-in).
 *   **Returns:**
     *   `Promise<Object>`:
         *   On success: `{ status: "success", result: true, message: string }`
-        *   On failure: `{ status: "failed", result: false, message: string, errorMessages: Array<string> }`
+        *   On failure: `{ status: "failed", result: false, message: string, errorMessages: Array<string> }` (failures inside subdirectories are propagated to the overall result)
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "delete" permission.
 
@@ -482,8 +483,8 @@ Asynchronously deletes all files and directories inside a directory.
     *   `dirPath` (`string`): The root directory.
 *   **Returns:**
     *   `Promise<Object>`:
-        *   On success: `{ result: true, status: "success", message: string }`
-        *   On failure: `{ result: false, status: "failed", errorMessages: Array<string> }`
+        *   On success (both file and directory passes succeed): `{ result: true, status: "success", message: string }`
+        *   On failure (either pass fails): `{ result: false, status: "failed", errorMessages: Array<string> }` — error messages from both passes are merged
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "delete" permission.
 
@@ -493,7 +494,7 @@ Asynchronously deletes all empty files in a directory, optionally recursing.
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
-    *   `recursive` (`boolean`): If `true`, deletes empty files in subdirectories.
+    *   `recursive` (`boolean`, optional): If `true`, deletes empty files in subdirectories. Defaults to `false`.
 *   **Returns:**
     *   `Promise<Object>`:
         *   On success: `{ status: "success", result: true, message: string }`
@@ -507,7 +508,7 @@ Asynchronously deletes all empty directories in a directory, optionally recursin
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
-    *   `recursive` (`boolean`): If `true`, deletes empty directories in subdirectories.
+    *   `recursive` (`boolean`, optional): If `true`, deletes empty directories in subdirectories. Defaults to `false`.
 *   **Returns:**
     *   `Promise<Object>`:
         *   On success: `{ status: "success", result: true, message: string }`
@@ -554,8 +555,8 @@ Finds the first extension from a list that appears in the URL.
 Asynchronously creates a directory path if it does not exist.
 
 *   **Arguments:**
-    *   `...args` (`string`): Parts of the path to join and create.
+    *   `...args` (`string`): Parts of the path to join and create. (A single array of parts is also accepted.)
 *   **Returns:**
-    *   `Promise<string>`: The created directory path.
+    *   `Promise<string>`: The created directory path, normalized to forward slashes (`/`).
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "write" permission.

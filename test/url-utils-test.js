@@ -20,7 +20,6 @@ const {
     dotNotationToObject,
     getDomain,
     checkSubDomain,
-    cleanApiUrl
 } = utils;
 
 runner.describe('Url Utils', () => {

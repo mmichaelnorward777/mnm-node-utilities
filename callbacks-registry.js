@@ -75,7 +75,7 @@ export default function initializeCallbackRegistry(utils, mcpTools, z)   {
             metadata: { group: "callback-registry" },
             handler: async ({ id }) => {
                 const callback = utils.getCallback(id);
-                const result = { id, registered: true, hasFunction: !!callback };
+                const result = { id, registered: !!callback, hasFunction: !!callback };
                 return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
             }
         },
@@ -143,8 +143,15 @@ export default function initializeCallbackRegistry(utils, mcpTools, z)   {
             }),
             metadata: { group: "general-utilities" },
             handler: async ({ fnId, delay }) => {
-                const result = utils.debounce(utils.getCallback(fnId), delay);
-                return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+                const callback = utils.getCallback(fnId);
+                if (!callback) {
+                    return { content: [{ type: "text", text: JSON.stringify({ result: { status: "failed", fnId, delay } }) }] };
+                }
+                // Replace the registry entry with its debounced version so subsequent
+                // invocations of this callback id are debounced, then report the shape
+                // promised by the output schema ({ status, fnId, delay }).
+                utils.registerCallback(fnId, utils.debounce(callback, delay));
+                return { content: [{ type: "text", text: JSON.stringify({ result: { status: "debounced", fnId, delay } }) }] };
             }
         },
         waitForCondition: {
@@ -161,8 +168,8 @@ export default function initializeCallbackRegistry(utils, mcpTools, z)   {
                 result: z.object({ status: z.string() }).describe("Final status of wait operation")
             }),
             metadata: { group: "general-utilities" },
-            handler: async ({ conditionId, onTrueId, messageId }) => {
-                const result = await utils.waitForCondition({ conditionCallback : utils.getCallback(conditionId), onTrueCallback : utils.getCallback(onTrueId), messageCallback : utils.getCallback(messageId) });
+            handler: async ({ conditionId, onTrueId, messageId, timeout }) => {
+                const result = await utils.waitForCondition({ conditionCallback : utils.getCallback(conditionId), onTrueCallback : utils.getCallback(onTrueId), messageCallback : utils.getCallback(messageId), timeout });
                 return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
             }
         },
