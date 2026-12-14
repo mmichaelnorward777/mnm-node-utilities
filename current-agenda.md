@@ -56,13 +56,51 @@ Ordered; each item = goal + design + verification. Items marked 🔴 need a user
 - **2g. Deploy docs** — `mcp/DEPLOYMENT.md`: container pattern (non-root user, read-only rootfs where possible, volumes mounted only at granted paths), systemd unit example, and the honest framing that OS-level isolation is the actual security boundary (permissions = guardrails). Dockerfile authorable here; building it requires docker availability — check before promising a verified build.
 - **2h. (deferred, separate project) 🔴 HTTP/streamable transport + bearer auth** — only if user wants remote/shared deployment. Loopback-only verification possible here.
 
-### 3. (PENDING) — Optional
+> User note (2026-12-14 end-of-day): this IS the production-grade roadmap from the "is this production-grade?" assessment — do not drop items when reordering; 2d's CI matrix doubles as the first real Unix-branch test coverage.
+
+### 3. (PENDING, user-requested 2026-12-14) — Capability additions to the tool catalog
+
+Survivors of the "what does an agent whose only world-access is this server need" filter (things rich-harness agents like Kilo already have natively were rejected — every tool costs client context). All zero-npm-dependency. Workflow for each: descriptor in `mcp/tools/secondary-all-tools.js` → decide primary membership in `mcp/tools/primary-reduced.js` → docs + smoke (the smoke test pins the default set to the array, so it stays honest automatically).
+
+- **4a. `search-in-files`** — THE gap: minimal clients can't search content through the server at all today. Goal: regex search over a permission-gated tree. Constraints: zero-dep (`RegExp` + `fs`), `r` permission, bounded output. Design: `{ path, pattern, filePattern?, caseSensitive?, contextLines?, maxMatches?=200, maxPerFile?=50 }` → `{ matches: [{ file, line, text, context? }], truncated }`. Verify: new unit tests + smoke call with an over-cap match set asserting `truncated:true` and the caps.
+- **4b. `find-files-by-pattern`** — glob discovery (`**/*.js`). Design: `{ root, pattern, excludedDirs? }`; Node ≥22 `fs.globSync` when present, regex-translation fallback for the library's Node-18 floor. Verify: unit tests (star/doublestar/brace-free subset documented) + smoke.
+- **4c. `append-file`** — fills the write-API hole (overwrite-only today). Design: mirrors `writeFile` shape + `w` gate; JSONL-friendly. Verify: unit + smoke round-trip (write → append → read).
+- **4d. Entropy hardening (correctness, not new tools)** — `generateUuid` gains an `rfc4122` mode via `crypto.randomUUID()` (decide: new default vs opt-in param — lean new param to avoid breaking existing consumers; document the pseudo default); `getRandomNumber` gains crypto path (`crypto.randomInt`). Verify: v4 shape/format tests; range tests unchanged.
+- **4e. `hash-string` / `hash-file`** — uncomputable-by-LLM work; download verification/dedupe. Design: `algorithm` restricted to an explicit allowlist (`sha256`, `sha512`, `sha1`, `md5` — not `crypto.getHashes()` wholesale); `hash-file` is `r`-gated, streams the file. Verify: known-vector tests (sha256 of "abc" etc.).
+- **4f. `parse-csv` + `base64-encode/decode` (pipeline niche)** — deterministic work agents fumble; justified by the server's data-pipeline use, not general-purpose. CSV: `{ data, delimiter?, quote?, escape?, maxRows? }` → rows; must handle quoted delimiters/newlines (spec-accurate state machine, no deps). Verify: RFC-4180 cases.
+- **4g. `fetch-url` with `networkAllowedHosts` — the strategic one, deserves its own design pass.** Goal: extend the permission thesis to the network (the library's whole point); zero-dep via global `fetch`. Design must be fail-closed: allowlist config channel mirroring `userAllowedPaths` (`--allowed-hosts`/`--config` extension / env), **SSRF controls = default-deny localhost/private/link-local ranges, scheme http(s) only, `maxBytes` stream cap, `timeoutMs`, redirect re-validation per hop**, documented DNS-rebinding caveat (pre-resolution check; state the limit honestly). Primary membership: only if the gate ships; never unrestricted. Verify: smoke against a loopback test server asserting allow/deny + redirect-escape rejection.
+
+### 4. (PENDING, user-requested 2026-12-14) — Read-only git tool (allowlisted subcommands + hard filters)
+
+Goal: agents get repo visibility (`status`/`log`/`diff`/`show`) through the server WITHOUT the git write vectors — `runSystemCommand` keeps `git` banned; this is a separate, narrower execution path.
+
+- Design: new module `git-utils.js` (wired via `index.js`, its own doc file) exposing `gitReadOnly({ cwd, subcommand, args })`; `spawn("git", [...forcedFlags, subcommand, ...args])` **without a shell** (no metacharacter surface by construction), `cwd` requires `r` permission.
+- Subcommand allowlist (hard, post-normalization): `status, log, diff, show, blame, ls-files, rev-parse, describe` — everything else rejected.
+- Forced flags/prefix: `--no-pager -c core.pager=cat --no-ext-diff --no-textconv -c protocol.ext.allow=never`.
+- Argument blacklist: `-c`, `--exec-path`, `--git-dir`, `--work-tree`, `--namespace`, `--super-prefix`, `--config*`, `--output*`, `-P/--pickaxe-regex` is fine but `--output=` forms caught.
+- Environment: strip all `GIT_*`; set `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` to null-device values so user/system gitconfig can't inject pagers/external diffs/helpers; pass only `PATH` (+`HOME` only if proven inert).
+- Verify (regression suite): blocked-vector tests — `commit`, `log --output=evil.txt`, `-c core.pager=<cmd>`, `--git-dir=`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` env attempt; allowed-vector tests — `status`, short `log`, `diff HEAD`, `show HEAD:README.md`. Must run in the 2d CI matrix (git available on both runners; this is another Unix-branch coverage point).
+
+### 5. (PENDING) — Optional
 
 - Interactive pass with `npx @modelcontextprotocol/inspector node mcp/server.js` (automated stdio smoke covers the same protocol surface; this is for eyeballing).
 
 ---
 
 ## SESSION LOG (append new dated entries at the TOP; never delete history)
+
+### 2026-12-14 (post-close) — Missions #3 (capability additions) and #4 (read-only git tool) queued
+**Accomplished**
+- Post-wrap discussion (production-grade assessment → Kilo-tool comparison → "would you use these?" challenge) distilled into two new queued missions per user request:
+  - **Mission #3** — catalog additions surviving the "agent whose only world-access is this server" filter: `search-in-files`, `find-files-by-pattern`, `append-file`, entropy hardening (`crypto.randomUUID`/`randomInt`), `hash-*`, `parse-csv`/`base64` (pipeline niche), and the strategic gated `fetch-url` with `networkAllowedHosts` + SSRF design requirements. Rejections recorded (gzip, orchestration tools, HTML parser) with reasons.
+  - **Mission #4** — read-only git tool: subcommand allowlist (`status/log/diff/show/blame/ls-files/rev-parse/describe`), forced `--no-pager`/no-ext-diff flags, argument blacklist (`-c`, `--git-dir`, `--output`, …), fully stripped `GIT_*` env incl. null-config trick — new `git-utils.js` module, shell-free spawn; `git` stays banned in `runSystemCommand`.
+- Mission #2 annotated as the confirmed production-grade roadmap (user directive not to drop items when reordering).
+- Assessment conclusions worth remembering: production-grade for single-operator trusted mounts today; the permission model is a guardrail, not a sandbox — OS-level isolation is the boundary; read-only git in the harness stays allowed (the harness's sandbox + per-command mutation approval is the real control).
+
+**Test run results** — none; agenda-only change, no code touched.
+**Pending handed off** — Missions #1–#5 now constitute the complete next-session queue. **Failed / abandoned** — none.
+
+---
 
 ### 2026-12-14 (session end) — `mcp/TOOLS.md` written; day wrap-up & handoff state
 **Accomplished**
