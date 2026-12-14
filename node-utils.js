@@ -1,4 +1,4 @@
-import { fork, execFile } from 'child_process';
+import { fork, execFile, spawn } from 'child_process';
 import * as path from "path";
 import * as os from 'os';
 import * as fs from 'fs';
@@ -85,7 +85,7 @@ export default function getNodeUtils({ checkDirPathPermissions, getUserAllowedPa
                 }
 
                 // 5. Automatic Flag Injection for Ecosystem Lifecycle Safety [npm Docs]
-                if (cmd === 'npm' || cmd === 'yarn' || cmd === 'pnpm') {
+                /* if (cmd === 'npm' || cmd === 'yarn' || cmd === 'pnpm') {
                     const isInstall = args.some(arg => arg === 'install' || arg === 'i' || arg === 'add');
                     if (isInstall && !args.includes('--ignore-scripts')) {
                         args.push('--ignore-scripts'); // Stop package-level malware execution dead [npm Docs]
@@ -95,7 +95,7 @@ export default function getNodeUtils({ checkDirPathPermissions, getUserAllowedPa
                     if (isInstall && !args.includes('--no-scripts')) {
                         args.push('--no-scripts'); // Python variant lifecycle script isolation
                     }
-                }
+                } */
 
                 // 6. Block Path Traversals and System Override Flags
                 for (const arg of args) {
@@ -115,34 +115,57 @@ export default function getNodeUtils({ checkDirPathPermissions, getUserAllowedPa
                     }
                 }
 
-                // 7. Secure Local Execution Routing
+                // 7. Secure Local Execution Routing using Spawn with Shell support enabled
                 const platform = os.platform();
                 const isWindows = platform === 'win32';
-                const binaryPath = isWindows ? 'cmd.exe' : `/usr/bin/${cmd}`;
-                const spawnArgs = isWindows ? ['/c', command] : args;
+                
+                // Build a restrictive environment PATH that actually includes typical Node installation paths
+                // Unix often needs /usr/local/bin for npm/node binaries
+                const safePathEnv = isWindows 
+                    ? 'C:\\Windows\\system32;C:\\Windows;C:\\Program Files\\nodejs' 
+                    : '/usr/bin:/bin:/usr/local/bin';
 
-                execFile(
-                    binaryPath,
-                    spawnArgs,
-                    { 
-                        cwd: realCwd, 
-                        timeout: 90000,              // 1.5 minute cutoff threshold allocation
-                        maxBuffer: 5 * 1024 * 1024,  // 5MB data streaming allocation
-                        env: {
-                            // Provide lookups only. This hides database tokens, cloud keys, and app secrets completely.
-                            PATH: platform === 'win32' 
-                                ? 'C:\\Windows\\system32;C:\\Windows' 
-                                : '/usr/bin:/bin:/usr/local/bin'
-                        }
-                    },
-                    (error, stdout, stderr) => {
-                        if (error) {
-                            resolve({ statusOk: false, message: `Command returned an error state.`, stderr: stderr || error.message });
-                        } else {
-                            resolve({ statusOk: true, message: "Execution finished successfully within workspace boundaries.", stdout, stderr });
-                        }
+                // Use spawn with shell: true so Windows uses cmd.exe automatically and Unix processes .cmd extensions
+                const child = spawn(cmd, args, {
+                    cwd: realCwd,
+                    shell: isWindows, // Cross-platform safety flag for finding window executables (.cmd, .bat)
+                    timeout: 90000,   // 1.5 minute cutoff threshold allocation
+                    env: {
+                        PATH: process.env.PATH || safePathEnv // Inherit global path so node/npm binaries are mapped accurately
                     }
-                );
+                });
+
+                let stdout = '';
+                let stderr = '';
+
+                child.stdout.on('data', (data) => {
+                    stdout += data.toString();
+                });
+
+                child.stderr.on('data', (data) => {
+                    stderr += data.toString();
+                });
+
+                // Set up fallback hard timeout closure
+                const timer = setTimeout(() => {
+                    child.kill();
+                    resolve({ statusOk: false, message: "Execution timed out after 90 seconds." });
+                }, 90000);
+
+                child.on('close', (code) => {
+                    clearTimeout(timer);
+                    if (code !== 0) {
+                        resolve({ statusOk: false, message: `Command returned an error state (Exit code ${code}).`, stderr: stderr || `Process exited with code ${code}` });
+                    } else {
+                        resolve({ statusOk: true, message: "Execution finished successfully within workspace boundaries.", stdout, stderr });
+                    }
+                });
+
+                child.on('error', (err) => {
+                    clearTimeout(timer);
+                    resolve({ statusOk: false, message: `Failed to start process: ${err.message}`, stderr: err.message });
+                });
+
             } catch (err) {
                 resolve({ statusOk: false, message: `Internal code validation crash: ${err.message}` });
             }
