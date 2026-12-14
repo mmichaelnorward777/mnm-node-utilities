@@ -1325,7 +1325,7 @@ This module provides utilities for interacting with the Node.js runtime and the 
 **Security Note:**
 The `runSystemCommand` function enforces permission-based access control. It only executes commands if the target directory (canonicalized via `fs.realpathSync` to defeat symlink tricks) is explicitly allowed in the `userAllowedPaths` configuration with `"execute"` permissions. If permissions are denied, it returns a resolved Promise with an error object instead of throwing.
 
-Beyond permissions, the command itself is filtered: command chaining (`;`, `&&`, `|`, newlines) is rejected; banned binaries (e.g., `git`, `rm`, `sh`, `powershell`, `sudo`) are rejected; directory override flags (`--prefix`, `-g`, `--target`) and out-of-bounds paths (`..`, leading `/`, drive-rooted paths) are rejected; and finally the command and every argument must contain only `A-Z a-z 0-9 . _ - / \ , : + @ ~`, which excludes all shell metacharacters, so arguments cannot be interpreted as redirections or injections. On Windows the sanitized command runs as a single concatenated string through `cmd.exe` (required to resolve `.cmd`/`.bat` shims such as `npm`). The child process environment is stripped to `PATH` only, and commands are killed after 90 seconds.
+Beyond permissions, the command itself is filtered: command chaining (`;`, `&&`, `|`, newlines) is rejected; banned binaries (e.g., `git`, `rm`, `sh`, `powershell`, `sudo`) are rejected — the lookup normalizes the command token to its bare lowercase basename with any `.exe`/`.cmd`/`.bat`/`.com` extension stripped, so `git.exe`, `cmd.exe`, and `./git` all hit the same bans; directory override flags (`--prefix`, `-g`, `--target`) and out-of-bounds paths (`..`, leading `/`, drive-rooted paths) are rejected; and finally the command and every argument must contain only `A-Z a-z 0-9 . _ - / \ , : + @ ~`, which excludes all shell metacharacters, so arguments cannot be interpreted as redirections or injections. On Windows the sanitized command runs as a single concatenated string through `cmd.exe` (required to resolve `.cmd`/`.bat` shims such as `npm`). The child process environment is stripped to `PATH` only, and commands are killed after 90 seconds.
 
 ### Testing the Module
 
@@ -1850,6 +1850,31 @@ async function createAndRunMcpServer(tools, key) {
 
 createAndRunMcpServer(tools, "mnm-node-utilities");
 ```
+
+### Standalone MCP Server (`mcp/`)
+
+Prefer to run this library directly as an MCP server instead of mounting it in
+your own host? A self-contained stdio server lives in
+[`mcp/`](mcp/README.md) — with all MCP-specific dependencies
+(`@modelcontextprotocol/sdk`, `zod`) scoped to that folder so this package
+stays dependency-free:
+
+```bash
+cd mcp && npm install
+node server.js --allowed-paths '[{"path":"F:/data/workspace","permissions":"rwd"}]'
+```
+
+See [`mcp/README.md`](mcp/README.md) for configuration formats — the allowed
+paths can be passed inline (`--allowed-paths` / `MNM_ALLOWED_PATHS`) or via a
+JSON config file (`--config <path>` / `MNM_CONFIG`) — the toolset selector
+(`--toolset primary|all|<json-file>` / `MNM_TOOLSET`, defaulting to a curated
+33-tool set instead of the full 105 to keep MCP client context small — see
+[`mcp/TOOLS.md`](mcp/TOOLS.md) for the tool-by-tool reference), and an
+important security warning about the auto-safe-paths fallback. The full
+tool-descriptor catalog now lives at
+[`mcp/tools/secondary-all-tools.js`](mcp/tools/secondary-all-tools.js);
+`index.js` still exports `getMcpTools` from there, so the integration code
+above is unchanged.
 
 ### Key Integration Features
 - **Zero-Config Validation**: Every tool includes `inputSchema` and `outputSchema` compliant with the MCP spec.

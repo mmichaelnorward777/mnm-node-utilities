@@ -8,7 +8,10 @@ import getDateUtils from './date-utils.js';
 import getObjectArrayUtils from './objects-array-utils.js';
 import getStringUtils from './string-utils.js';
 import getUrlUtils from './url-utils.js';
-import getMcpToolsFn from './tools.js';
+// The MCP tool-descriptor layer now lives with the MCP server (moved out of the
+// repo root on 2026-12-14); re-exported here so the documented host contract
+// `import { getMcpTools } from 'mnm-node-utilities'` keeps working.
+import getMcpToolsFn from './mcp/tools/secondary-all-tools.js';
 
 import initializeCallbackRegistryFn from './callbacks-registry.js';
 

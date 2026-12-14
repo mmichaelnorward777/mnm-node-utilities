@@ -98,6 +98,37 @@ runner.describe('Node Utils', () => {
         assertFalse(fs.existsSync(path.join(TEST_BASE_DIR, 'victim.txt')), 'victim.txt must not be created');
     });
 
+    runner.it('runSystemCommand: blocks banned binary by bare name', async () => {
+        const result = await runSystemCommand('git --version', TEST_BASE_DIR);
+
+        assertFalse(result.statusOk === true, 'git must be banned');
+        assertTrue((result.message || '').includes('banned'), `Expected ban message, got: ${JSON.stringify(result)}`);
+    });
+
+    runner.it('runSystemCommand: blocks banned binaries despite .exe/.cmd extensions, case, and path prefixes', async () => {
+        // Windows resolves all of these to the same banned binaries
+        // (git.exe, GIT.EXE, cmd.exe via extension resolution, ./git, etc.).
+        // The ban lookup normalizes to the bare lowercase basename, so every
+        // variant must hit the banned-binary filter before any spawn happens.
+        const variants = [
+            'git.exe --version',
+            'GIT status',
+            './git status',
+            'cmd.exe /c echo hi',
+            'powershell.exe -NoExit',
+            'git.cmd status'
+        ];
+
+        for (const command of variants) {
+            const result = await runSystemCommand(command, TEST_BASE_DIR);
+            assertFalse(result.statusOk === true, `"${command}" must be blocked`);
+            assertTrue(
+                (result.message || '').includes('banned'),
+                `"${command}" must hit the banned-binary filter, got: ${JSON.stringify(result)}`
+            );
+        }
+    });
+
     runner.it('runSystemCommand: handles invalid command', async () => {
         const command = os.platform() === 'win32' ? 'nonexistentcommand12345' : 'nonexistentcommand12345';
         

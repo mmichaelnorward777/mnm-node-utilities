@@ -32,6 +32,32 @@ const utilities = getUtilities({
 const tools = getMcpTools(z, utilities); // z = zod instance from MCP server
 ```
 
+## Standalone Server
+
+A ready-made stdio MCP server that hosts these tools (without duplicating any
+tool logic) ships in the [`mcp/`](../mcp/README.md) folder of this repository.
+All MCP-specific dependencies are owned by `mcp/package.json`; the library
+itself stays dependency-free.
+
+```bash
+cd mcp && npm install
+node server.js --allowed-paths '[{"path":"F:/data/workspace","permissions":"rwd"}]'
+```
+
+Configuration (`--allowed-paths` inline JSON, `--config <file>`, or the
+`MNM_ALLOWED_PATHS` / `MNM_CONFIG` env vars), the toolset selector
+(`--toolset primary|all|<json-file>` / `MNM_TOOLSET`, default `primary` — a
+curated 33-tool agent set; `all` exposes the full 105-tool catalog), the isSync
+registration contract, and the security warning about the auto-safe-paths
+fallback are documented in [`mcp/README.md`](../mcp/README.md). A
+tool-by-tool usage guide organized by what actually gets registered is in
+[`mcp/TOOLS.md`](../mcp/TOOLS.md).
+
+The full descriptor catalog lives at
+[`mcp/tools/secondary-all-tools.js`](../mcp/tools/secondary-all-tools.js)
+(moved out of the repository root on 2026-12-14); the main `index.js` still
+re-exports it as `getMcpTools`, so the import example above is unchanged.
+
 ---
 
 ## Date Utils

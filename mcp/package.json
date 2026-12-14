@@ -1,0 +1,34 @@
+{
+  "name": "mnm-node-utilities-mcp",
+  "version": "1.0.0",
+  "description": "Standalone MCP server (stdio) that hosts the mnm-node-utilities tool library. All MCP-specific dependencies live here; the parent library stays dependency-free.",
+  "type": "module",
+  "main": "server.js",
+  "bin": {
+    "mnm-node-utilities-mcp": "server.js"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/smoke.js"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "mnm-node-utilities"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mmichaelnorward777/mnm-node-utilities.git",
+    "directory": "mcp"
+  },
+  "author": "Michael Norward Miranda",
+  "license": "ISC",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}

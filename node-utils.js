@@ -16,6 +16,17 @@ export default function getNodeUtils({ checkDirPathPermissions, getUserAllowedPa
         'sudo', 'su', 'chroot', 'mount', 'umount', 'fdisk',
     ]);
 
+    // The banned set holds bare lowercase binary names, but a command token may
+    // carry a path prefix and/or a Windows executable extension (git.exe,
+    // cmd.exe, npm.cmd) and any letter case — all of which still resolve to the
+    // same binary on Windows. Normalize before the lookup so those variants
+    // can't bypass the bans; execution itself still uses the original token.
+    const EXECUTABLE_EXTENSION = /\.(exe|cmd|bat|com)$/i;
+    function isBannedBinary(token) {
+        const normalized = path.basename(token).toLowerCase().replace(EXECUTABLE_EXTENSION, '');
+        return BANNED_BINARIES.has(normalized);
+    }
+
     // Strict list of package manager flags that change target directories [npm Docs]
     const BANNED_FLAGS = new Set([
         '--prefix', '-g', '--global', // npm overrides [npm Docs]
@@ -82,8 +93,9 @@ export default function getNodeUtils({ checkDirPathPermissions, getUserAllowedPa
                 const cmd = parts[0];
                 let args = parts.slice(1);
 
-                // 4. Block Dangerous System Binaries (Catches git here)
-                if (BANNED_BINARIES.has(cmd)) {
+                // 4. Block Dangerous System Binaries (normalized: basename, case,
+                //    .exe/.cmd/.bat/.com extension — so git.exe / cmd.exe / ./git all hit)
+                if (isBannedBinary(cmd)) {
                     return resolve({
                         statusOk: false,
                         message: `Security Filter Violation: Binary command '${cmd}' is explicitly banned.`

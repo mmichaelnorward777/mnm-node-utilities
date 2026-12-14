@@ -23,52 +23,141 @@
 | `json-utils.js` | `parseValidatedJSON`; `createJsonFileObject` → `JsonFile` (`getSavedData`/`addData`/`clearData`). |
 | `objects-array-utils.js` | `getValidatedPropValues`, `isObjectInArray`/`isObjectUnique`, `getAllObjectKeys`, sorts, `objectToString`, `filterUnlistedObjects`, `shuffleArr`, `objectCompare`, `assignProps`, `deepMerge`. |
 | `node-utils.js` | `spawnOnChildProcess` (fork + execute-permission), `getAppDataDirPath` (APPDATA on win), `runSystemCommand` (realpath + permission gate, chain/binary/flag/bounds filters, **character whitelist**, env stripped to PATH, 90s timeout). |
-| `tools.js` | `getMcpTools(z, utils)` → ~90 MCP tool descriptors `{urlName,title,description,inputSchema,outputSchema,metadata.group,handler,isSync?}`. **Host injects zod as `z`.** Schemas = published intent. |
+| `mcp/tools/secondary-all-tools.js` | The full MCP tool-descriptor catalog: `getMcpTools(z, utils)` → 116 descriptors `{urlName,title,description,inputSchema,outputSchema,metadata.group,handler,isSync?}`. **Host injects zod as `z`.** Moved here from root `tools.js` (2026-12-14); `index.js` still re-exports it as `getMcpTools`. Schemas = published intent. |
+| `mcp/tools/primary-reduced.js` | `PRIMARY_TOOL_NAMES` — the curated 33-tool DEFAULT toolset for the server (see 2026-12-14 "latest" log entry for selection rationale). Editable. |
 | `callbacks-registry.js` | `initializeCallbackRegistry(utils, mcpTools, z)`: adds 5 registry tools (register/get/remove/list/clear) + rewires `moderator`/`debounce`/`waitForCondition` to callback IDs. |
 | `helpers/error-handler.js` | Trivial `JSON.stringify` error wrapper. |
 | `helpers/get-safe-writable-paths.js` | Auto-detects safe writable paths (home, appdata, secondary drives, volumes) — used when `userAllowedPaths` is empty; results get `rwdx`. |
 | `docs/*.md` | Per-module API docs; `docs/mcp.md` = MCP tool catalog + host contract. `README.md` mirrors module docs. |
+| `mcp/TOOLS.md` | Tool-by-tool usage guide for the server: the 33 primary tools (args + returns + permission needs), what `--toolset all` adds, custom toolset files, urlName discovery snippet. |
 | `test/` | Per-suite scripts using `test/test-runner.js`; run via `npm run test-date|test-file-system|test-general-utils|test-json-utils|test-node-utils|test-objects-array-utils|test-string-utils|test-url-utils`. Scratch dirs under `test/sample-directory/`. |
 | `development/` | **Unused WIP** (its README says so): `classes/event`, `classes/process`, `miscs/get-geo-tz.js` — needs external deps (luxon, geo-tz, Playwright), broken imports. Out of scope. |
 | `node-utils-old.js` | Archived predecessor, not imported. |
 | `current-agenda.md` | This file — session state, rules, map, log. |
-| `mcp/` | (TO CREATE — see mission below) Standalone MCP server; owns all MCP deps (`@modelcontextprotocol/sdk`, `zod`) in its own `package.json`. |
+| `mcp/` | Standalone stdio MCP server (`server.js`) hosting `../index.js` + `./tools/secondary-all-tools.js` — transport/registration/config only, zero tool-logic duplication. Allowed paths via `--allowed-paths`/`--config <json-file>`/`MNM_ALLOWED_PATHS`/`MNM_CONFIG` (that precedence; file = bare array or `{userAllowedPaths:[...]}`, parsed as data). Toolset via `--toolset primary|all|<json>`/`MNM_TOOLSET` (default `primary` = 33 tools; `all` = 105). Owns `@modelcontextprotocol/sdk` + `zod` in `mcp/package.json` (root stays dependency-free; root `files` allowlist excludes the server but ships `mcp/tools/secondary-all-tools.js`). `npm test` (from `mcp/`) runs the end-to-end stdio smoke test. See `mcp/README.md`. |
 
 ## Pending / Next Missions
 
-### 1. (PENDING, user-requested 2026-12-14) — Standalone MCP server in `mcp/`
+### 1. (PENDING) — Housekeeping from the 2026-12-14 audit + mcp rounds
+- The audit round was committed as `ce1310a "current working state"`; the **mcp round (this session) is uncommitted** → suggest `/review uncommitted`, then let the user commit.
+- Consider `package.json` version bump (e.g. 3.3.0 — intentional behavior changes: `getRandomNumber` range, bulk-delete `recursive` defaults, `getAppDataDirPath` on Windows, `urlToQueryStringObject` MCP outputSchema now `{ result: Object|null }`, banned-binary matching now normalized basename/case/`.exe`-style extension — see 2026-12-14 "later" log entries). NOTE: the 2026-12-14 (latest) round **moved `tools.js` → `mcp/tools/secondary-all-tools.js`** and switched the server default to the 33-tool primary set; `index.js` still re-exports `getMcpTools` so package-level imports are unaffected, but anyone deep-importing the old path breaks → lean **4.0.0** unless deep imports are declared internal.
+- **(NEW, discovered 2026-12-14) `runSystemCommand` `BANNED_FLAGS` value-form bypass** — `BANNED_FLAGS.has(arg)` compares whole tokens, so `--prefix=./elsewhere` / `-t path` with the value attached (npm's `--prefix=x` form) are not caught even though bare `--prefix` is. Same class as the fixed `.exe` ban bypass. **Scheduled as mission 2a below.**
 
-Goal: keep this repo a clean zero-dependency library, but add a self-contained **standalone MCP server** so it can also run directly (e.g. `node mcp/server.js` / `npx` from the `mcp` folder) instead of only being mounted by an external host.
+### 2. (PENDING — production-hardening batch, scoped 2026-12-14 end-of-day)
 
-Hard requirements from the user:
-1. All new server code lives in a new top-level **`mcp/`** folder.
-2. **All MCP-specific dependencies are installed in that folder only** (`mcp/package.json` owns them). The root `package.json` must remain dependency-free.
-3. The library (`index.js`, `tools.js`, `callbacks-registry.js`) stays the source of truth — do NOT duplicate tool logic; the server just hosts it.
+Ordered; each item = goal + design + verification. Items marked 🔴 need a user decision FIRST.
 
-Planned design:
-- `mcp/package.json`: `"type": "module"`, deps: `@modelcontextprotocol/sdk` + `zod` (install with `npm install` run **from inside `mcp/`**). Add a `"start"` script and a `bin` entry.
-- `mcp/server.js` (stdio transport):
-  - Import the library via a relative path (`../index.js`) — works without publishing; alternatively declare the root as a `"mnm-node-utilities": "file:.."` dependency.
-  - Build `utils = getUtilities(config)` and `tools = getMcpTools(z, utils)` using **mcp folder's zod instance**, then `initializeCallbackRegistry(utils, tools, z)`.
-  - Register every descriptor: tool name = `urlName`, with `title`, `description`, `inputSchema`, `outputSchema`; wrap each `handler(args)` result into `{ content, structuredContent }` so outputSchema validation passes (handlers return `{ content: [...] }` with JSON text — map `structuredContent` from the parsed JSON so it matches the declared outputSchema).
-  - Respect `metadata.group` and the `isSync` flag (purely informational — keep dispatch behavior identical to the host contract in `docs/mcp.md`).
-- Configuration: `userAllowedPaths` must be supplied externally — support `--allowed-paths <json>` CLI arg and/or `MNM_ALLOWED_PATHS` env var (JSON array of `{ path, permissions }` as documented in `index.js`); fall back to the library's auto-safe-paths when omitted (document this loudly — it grants `rwdx` to detected writable locations).
-- Do not change library runtime behavior while wiring; if a library fix is needed (e.g. handler result normalization), make it in the library + update its docs/tests as in the audit round.
-- Verify with `npx @modelcontextprotocol/inspector node mcp/server.js` (or equivalent client): list tools, call `date-time-object`, `check-dir-path-permissions`, register→list→clear callbacks, and one permission-denied case.
-- Docs: add an `mcp/README.md` (run instructions, config formats, security warning about the auto-safe-paths default) and link it from root `README.md` + `docs/mcp.md`.
+- **2a. `--prefix=` value-form fix** — `BANNED_FLAGS.has(arg.split("=")[0])` (full analysis in mission #1 bullet). Verify: `node-utils` suite green + new tests for `--prefix=x` / `-t=y` rejection, bare forms still rejected.
+- **2b. `maxToolInputElements` limit** — pass explicit limit to `new McpServer({...})` (start ~1000 elements); verify: smoke asserts an oversized `tools/call` argument structure is rejected with InvalidParams and the server survives.
+- **2c. Graceful shutdown** — `process.on("SIGINT"/"SIGTERM")` → close server/transport → exit 0; double-signal = exit fast. Verify: spawn, signal, assert clean exit code + no stack noise.
+- **2d. CI workflow (author locally; user pushes to activate)** — GitHub Actions matrix `windows-latest` + `ubuntu-latest`: root `npm ci` + all 8 suites; `cd mcp && npm ci` + smoke. This is the FIRST real coverage of the Unix `spawn(cmd, args)` no-shell branch in node-utils. File: `.github/workflows/ci.yml` + `.github/dependabot.yml` (npm, both package locations).
+- **2e. 🔴 `spawn-on-child-process` decision** — (a) keep primary + rework with tracked children/status/kill, (b) demote to opt-in toolset profile, (c) remove from catalog. Assistant lean: (b). Implementation follows the answer; smoke/docs updated accordingly.
+- **2f. 🔴 Auto-safe-paths fallback decision** — (a) keep warn-and-serve, (b) fail boot unless `--allow-auto-paths`. Assistant lean: (b) — matches the repo's fail-closed posture. Implementation: flag + env twin + smoke + docs.
+- **2g. Deploy docs** — `mcp/DEPLOYMENT.md`: container pattern (non-root user, read-only rootfs where possible, volumes mounted only at granted paths), systemd unit example, and the honest framing that OS-level isolation is the actual security boundary (permissions = guardrails). Dockerfile authorable here; building it requires docker availability — check before promising a verified build.
+- **2h. (deferred, separate project) 🔴 HTTP/streamable transport + bearer auth** — only if user wants remote/shared deployment. Loopback-only verification possible here.
 
-Known gotchas to carry over:
-- `getMcpTools`/`initializeCallbackRegistry` take `z` as a parameter — inject zod there, nothing else needs zod.
-- Zod versions differ in how MCP SDK consumes schemas (v3 shape objects vs v4 JSON Schema) — pick what the installed `@modelcontextprotocol/sdk` expects; test one tool's schema round-trip first.
-- Keep the root package publishable: ensure npm pack on root still excludes `mcp/` or at least adds no deps (check `.gitignore`/`files` field as needed).
+### 3. (PENDING) — Optional
 
-### 2. (PENDING) — Housekeeping from the 2026-12-14 audit
-- All audit changes are **uncommitted**; suggest `/review uncommitted`, then let the user commit.
-- Consider `package.json` version bump (e.g. 3.3.0 — intentional behavior changes: `getRandomNumber` range, bulk-delete `recursive` defaults, `getAppDataDirPath` on Windows).
+- Interactive pass with `npx @modelcontextprotocol/inspector node mcp/server.js` (automated stdio smoke covers the same protocol surface; this is for eyeballing).
 
 ---
 
 ## SESSION LOG (append new dated entries at the TOP; never delete history)
+
+### 2026-12-14 (session end) — `mcp/TOOLS.md` written; day wrap-up & handoff state
+**Accomplished**
+- **`mcp/TOOLS.md`** — the per-tool usage guide: how toolset selection works, how to call tools (text + `structuredContent` shapes, permission-error behavior), full reference for the 33 primary tools (args/returns/permission needs per group), a mapped summary of the 72 tools `--toolset all` adds (incl. the `create-json-file-object` non-serializable-over-MCP caveat and the callback subsystem's arbitrary-code warning), custom-toolset file authoring, a verified shell snippet to list every valid `urlName` (108 catalog + 5 registry-added), and how to edit `primary-reduced.js`.
+- Linked from `mcp/README.md` (new docs map table + layout tree), `docs/mcp.md`, and root `README.md`.
+
+**Test run results**
+- No code changed this final round (docs only). State at close, verified this session: mcp smoke **36/36**, root suites **204/204**, `npm pack --dry-run` **24 files** (host contract `getMcpTools` import verified working).
+
+**End-of-day repo state (for the next session)**
+- Repo today: full audit & fixes → agenda/rules created → committed as `ce1310a "current working state"` → then this session's five follow-on rounds, ALL UNCOMMITTED: ① standalone `mcp/` server + smoke, ② `--config`/`MNM_CONFIG` config files, ③ banned-binary `.exe`/case/path bypass fix, ④ toolsets: catalog moved to `mcp/tools/`, curated `primary-reduced.js` (33) as server default, `--toolset`/`MNM_TOOLSET` with fail-closed custom JSON files, ⑤ docs (`mcp/TOOLS.md` + links).
+- Git will show the `tools.js` move as `D` until staged (then rename). `git status` modified: `index.js`, `node-utils.js`, `package.json`, `test/node-utils-test.js`, `README.md`, `docs/mcp.md`, `docs/node-utils.md`, `current-agenda.md`; new: entire `mcp/` tree.
+- Nothing broken, nothing half-finished; Pending mission #1 is the complete to-do list.
+
+**Pending handed off** → see Pending / Next Missions #1 (review+commit, 4.0.0 decision, `BANNED_FLAGS` value-form fix, optional Inspector pass).
+**Failed / abandoned** → none.
+
+---
+
+### 2026-12-14 (latest) — MCP toolsets: catalog moved to `mcp/tools/`, default cut to curated 33
+**Accomplished**
+- After a curation exercise (measured the full registration at **82 KiB ≈ 21,000 tokens** of client context per conversation), user directed: curated list → `primary-reduced.js`, root catalog → `mcp/tools/secondary-all-tools.js`, selection configurable like `--config`.
+- **Moved** `tools.js` → `mcp/tools/secondary-all-tools.js` (hash-verified copy + remove; git sees a rename on next commit). `index.js` now imports/re-exports from the new path — `import { getMcpTools } from 'mnm-node-utilities'` (documented host contract, README + docs/mcp.md) verified still working. No other file imported `./tools.js`.
+- **`mcp/tools/primary-reduced.js`** — `PRIMARY_TOOL_NAMES`: 33 curated urlNames with selection rationale in comments (fs sandbox core 14, deterministic date/TZ 5, URL 5, bulk data ops 4, entropy 2, exec 2, salvage-JSON 1; drops = native-LLM string/case work, duplicates, whole-table dumps, `create-json-file-object` [methods don't cross the MCP wire], and the callback subsystem — `register-callback` takes arbitrary code, now off by default, security-positive).
+- **`mcp/server.js`** — new `--toolset <primary|all|<json-path>>` + `MNM_TOOLSET` (CLI wins; default **primary**). Custom files: bare array of urlNames or `{tools:[...]}`, JSON data only, **fail-closed** on unknown names ("Refusing to start with a partial or mistyped toolset"). CLI parsing refactored into `parseCliArgs` shared by allowed-paths + toolset. `applyToolSet` filters the descriptor dict after `initializeCallbackRegistry` (so custom sets can include registry tools when they opt in); isSync names treated as unknown (never registrable). `--help`/header updated.
+- **Packaging**: root `files` allowlist: `"tools.js"` → `"mcp/tools/secondary-all-tools.js"`. Verified via `npm pack --dry-run`: 24 files, catalog ships, `mcp/server.js`/`primary-reduced.js` do not.
+- **Docs**: `mcp/README.md` (new "Toolsets" section, layout, behavior notes, testing description), `docs/mcp.md` standalone section (toolset + new catalog location), root `README.md` standalone subsection.
+
+**Test run results**
+- mcp smoke RESTRUCTURED: **36/36** — default registration EXACTLY equals the primary list (33); exclusion checks (`list-callbacks`, `to-capitalize`, `date-time-object`, `readdir-sync` absent); `--toolset all` → 105 + callback lifecycle + date-time-object content; `MNM_TOOLSET` env; custom 2-tool JSON set (registers exactly 2, callable); unknown toolset value and unknown urlName both exit 1; all previous allowed-paths/config-file/failure checks retained.
+- All 8 root suites after the `index.js` import change: **204/204, 0 failures** (date 35, file-system 47, general 24, json 10, node 8, objects-array 31, string 25, url 24).
+- `npm pack --dry-run`: 24 files, host-contract import OK.
+
+**Pending handed off / Failed / abandoned**
+- None failed. Version-bump note in mission #1 updated (deep-import break → lean 4.0.0). All session changes remain uncommitted.
+
+---
+
+### 2026-12-14 (later still) — runSystemCommand: closed .exe/.cmd/case/path bypass of banned binaries
+**Accomplished**
+- While answering "what commands does runSystemCommand accept?", verified live that `git --version` was blocked but **`git.exe --version` executed** — `BANNED_BINARIES.has(cmd)` matched the raw first token only, so on Windows every `.exe` variant (`git.exe`, `cmd.exe`, `powershell.exe`, `bash.exe`), any letter case (`GIT`), and path-qualified forms (`./git`, `X:/path/git.exe`) bypassed the bans. User approved fixing it now.
+- **Fix (`node-utils.js`)**: new `isBannedBinary(token)` normalizes via `path.basename(token).toLowerCase()` + strips a trailing `.exe|cmd|bat|com` (case-insensitive) before the banned-set lookup; execution still uses the original token. `./git`, `git.exe`, `cmd.exe`, `powershell.exe`, `git.cmd`, `GIT` now all return the standard ban message.
+- **Tests (`test/node-utils-test.js`)**: +2 regression tests (bare-name ban; variant list `git.exe`/`GIT`/`./git`/`cmd.exe /c echo hi`/`powershell.exe -NoExit`/`git.cmd` — deterministic pre-spawn checks, cross-platform). Suite 6 → **8 tests**.
+- **Docs**: banned-binaries bullet in `docs/node-utils.md` + mirrored paragraph in `README.md` now state the normalization rule.
+- Live re-verified: `git.exe`/`cmd.exe` blocked with "explicitly banned", `echo hello` still executes.
+- Noted (NOT fixed — queued in Pending mission #1): same-class `BANNED_FLAGS` value-form bypass (`--prefix=./elsewhere` passes `has(arg)` whole-token comparison).
+
+**Test run results**
+- test-node-utils: **8/8, 0 failed**. (No other module touched; other suites unaffected.)
+
+**Pending handed off / Failed / abandoned**
+- Nothing new beyond the queued `--prefix=`-form item; all session changes remain uncommitted.
+
+---
+
+### 2026-12-14 (later) — mcp/: JSON config-file support (`--config` / `MNM_CONFIG`)
+**Accomplished**
+- User asked how `userAllowedPaths` translates in the standalone server and requested a config-file option. Implemented in `mcp/server.js`:
+  - Precedence (explicit beats file, both beat env twins): `--allowed-paths` > `--config <path>` > `MNM_ALLOWED_PATHS` > `MNM_CONFIG` > auto-safe-paths fallback (warning updated to name all four channels).
+  - Config file accepts a **bare array** or `{ "userAllowedPaths": [...] }`; entries validated identically to inline JSON. Read with `fs.readFileSync` + `JSON.parse` — **data only, never executed** (documented; strict JSON only).
+  - Failure modes exit 1 with clear stderr: missing file, invalid JSON, wrong shape (e.g. `42`). `--config=<path>` inline form also supported; `--help` updated.
+- `mcp/test/smoke.js` extended: `--config` object-form run, `MNM_CONFIG` bare-array run (both assert `get-user-allowed-paths` echoes the grant), plus two `spawnSync` failure-mode assertions. Temp config files cleaned in `finally`.
+- Docs: `mcp/README.md` (four-channel precedence, file formats, data-only note, test description), `docs/mcp.md` + root `README.md` config lines updated.
+
+**Test run results**
+- mcp smoke: **29/29** (25 previous + 4 new config-file checks). No library code touched — root suites unaffected.
+
+**Pending handed off / Failed / abandoned**
+- Nothing new; previous entry's notes stand (mcp round still uncommitted → `/review uncommitted`).
+
+---
+
+### 2026-12-14 — Standalone MCP server (`mcp/`) built and verified
+**Accomplished**
+- **`mcp/package.json`**: `"type": "module"`, `bin` + `start`/`test` scripts; owns `@modelcontextprotocol/sdk@1.32.2` + `zod@4.6.7` (installed by running `npm install` **inside `mcp/`**). Root `package.json` remains dependency-free.
+- **`mcp/server.js`** (stdio): hosts the library exactly per the `docs/mcp.md` host contract — `getUtilities({userAllowedPaths})` → `getMcpTools(z, utils)` → `initializeCallbackRegistry(utils, tools, z)` with the mcp folder's zod. Registers **105 of 116** descriptors (the 11 `isSync: true` variants skipped per the README host contract — each has an async counterpart); passes `title`/`description`/`inputSchema`/`outputSchema` straight through; `metadata.group` exposed via tool `_meta`; handler wrapper parses each handler's JSON text payload into `structuredContent` (the SDK requires it whenever an `outputSchema` is declared); handler throws (e.g. `Denied Access Error`) become `isError` tool results — server never crashes. Config: `--allowed-paths <json>` CLI arg or `MNM_ALLOWED_PATHS` env; with neither, logs a loud stderr warning and falls back to the library's auto-safe-paths (`rwdx`). stdout carries JSON-RPC only; all logs on stderr; `--help` supported.
+- **`mcp/test/smoke.js`** (`npm test` from `mcp/`): spawns the server over stdio twice (once via env config, once via CLI arg) with the SDK's `Client`/`StdioClientTransport` — the mission's verification list plus schema-shape checks.
+- **Library fix (`tools.js`)** found while wiring: `urlToQueryStringObject`'s `outputSchema` was `z.object({...}).nullable()` at the TOP level — that shape (a) breaks SDK 1.32's `validateToolOutput` (normalizes to `undefined`, then `safeParseAsync(undefined)` crashes every call) and (b) misrepresented the actual return, which is always `{ result: Object|null }` (null for invalid URLs). `.nullable()` moved onto the `result` field. `docs/mcp.md` already documented "…or `null` if the URL is invalid", so no doc change was needed; no library test encodes the old schema.
+- **Docs**: created `mcp/README.md` (run/inspector instructions, config formats, auto-safe-paths security warning, behavior notes); added "Standalone Server" section to `docs/mcp.md`; added "Standalone MCP Server (`mcp/`)" subsection to root `README.md`.
+- **Packaging**: root `package.json` gained a `files` allowlist — `npm pack --dry-run` verified: 24 files (modules + `helpers/` + `docs/` + README), **no `mcp/`**, no deps. Also excludes `test/`, `development/`, `current-agenda.md`, and archived `node-utils-old.js`.
+- **SDK/zod compatibility findings** (verified against installed SDK source, SDK 1.32.2 + zod 4.6.7): the SDK auto-detects zod v3 and v4 (`_def`/`_zod`) and `registerTool` accepts full `z.object()` schemas directly (no raw-shape conversion needed); `outputSchema` MUST be a top-level object schema — `server.js` degrades gracefully (registers without it + warns) if a future descriptor violates that instead of crashing.
+
+**Test run results**
+- mcp smoke: **25/25** — tool count/registration (incl. registry tools; `readdir-sync` absent), `date-time-object` structured content, `check-dir-path-permissions` true/false, callback register→list→status→clear, `read-file` outside allowed paths → `isError` + "Denied Access Error", `url-to-query-string-object` object + null shapes, `--allowed-paths` CLI config run.
+- All 8 root suites re-run after the `tools.js` edit: **202/202, 0 failures** (date 35, file-system 47, general 24, json 10, node 6, objects-array 31, string 25, url 24).
+- CLI error paths verified: invalid JSON → exit 1 with message; unknown arg → exit 1; `--help` prints usage; no-config fallback prints the 3-line rwdx warning then serves.
+
+**Pending handed off**
+- This session's changes are uncommitted (rule 6) → `/review uncommitted`, user commits; consider 3.3.0 bump. The audit round was already committed as `ce1310a "current working state"` (2026-12-14 13:56 +0800). (Now recorded in Pending mission #1.)
+
+**Failed / abandoned**
+- None. First smoke run had one failing assertion — a trailing-slash comparison in the test itself (`sample-directory/` vs returned `sample-directory`), fixed in the test; not a server bug.
+- `npx @modelcontextprotocol/inspector` not run (manual UI); the automated stdio client smoke test covers the same protocol surface — left as an optional follow-up.
+
+---
 
 ### 2026-12-14 — Full audit & fix round + agenda/rules creation
 **Accomplished**

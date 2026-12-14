@@ -1,3 +1,14 @@
+/**
+ * The COMPLETE MCP tool-descriptor catalog for mnm-node-utilities (116 descriptors).
+ *
+ * Relocated here from the repository root (`tools.js`) on 2026-12-14 so the MCP
+ * tool layer lives with the MCP server. The root `index.js` still re-exports
+ * `getMcpTools` from this file, so the documented host contract
+ * (`import { getMcpTools } from 'mnm-node-utilities'`) keeps working.
+ *
+ * The library remains the source of truth for tool behavior; the server selects
+ * a subset via its toolset option (see mcp/tools/primary-reduced.js).
+ */
 export default function getMcpTools(z, utils) {
   const mcpTools = {
     // DATE-UTILS
@@ -2082,6 +2093,8 @@ export default function getMcpTools(z, utils) {
         urlString: z.string().describe("The full URL"),
         trailingSlash: z.boolean().optional().describe("Add trailing slash to path")
       }),
+      // The handler always returns { result }; `result` itself is null for invalid URLs.
+      // The top-level schema must stay a plain object (MCP structuredContent requirement).
       outputSchema: z.object({
         result: z.object({
           queryObject: z.record(z.any()).describe("Parsed query parameters as an object"),
@@ -2090,8 +2103,8 @@ export default function getMcpTools(z, utils) {
           pathName: z.string().describe("Path without leading slash (trailing slash if trailingSlash=true)"),
           queryString: z.string().describe("Re-serialized query string from the parsed object"),
           urlWithoutQueryString: z.string().describe("Origin + path, without the query string")
-        }).describe("Parsed URL components and query parameters")
-      }).nullable().describe("null if the URL is invalid"),
+        }).nullable().describe("Parsed URL components and query parameters, or null if the URL is invalid")
+      }),
       metadata : {
         group : "url-utillities",
       },
