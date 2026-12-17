@@ -127,6 +127,8 @@ CLI Tools
     - [Hash Utils](#hash-utils)
     - [Network Utils](#network-utils)
     - [Git Utils](#git-utils)
+    - [Stats Utils](#stats-utils)
+    - [Data Utils](#data-utils)
 4. [Testing](#testing)
 5. [MCP Server Integration](#mcp-server-integration)
 6. [License](#license)
@@ -245,14 +247,15 @@ This behavior is intentional and follows the principle that security capabilitie
 ## Date Utils
 
 
-This module provides a comprehensive suite of utility functions for date parsing, formatting, time zone conversions, and date range calculations. It handles both local time and UTC/Zulu time conversions, with a specific focus on normalizing local times to specific business time zones.
+This module provides a comprehensive suite of utility functions for date parsing, formatting, time zone conversions, date-range calculations, DST-safe date arithmetic, and cron schedules. It handles both local time and UTC/Zulu time conversions, with a specific focus on normalizing local times to specific business time zones.
 
 ### Testing the Module
 
 To run the tests for this module, ensure you are in the project root directory and execute the following command:
 
 ```bash
-npm run test-date
+npm run test-date        # parsing/formatting/timezone/arithmetic
+npm run test-cron-utils  # cron parsing + DST-safe nextRuns
 ```
 
 ### API Reference
@@ -554,6 +557,41 @@ Similar to `getDateRangeObjects`, but adds ISO zero-offset strings for the start
     *   `Array<Object>`: Each object in the array includes all properties from `createDateRangeObject` plus:
         *   `ztzStartDate` (`string`): ISO string with `+00:00` for the start of the range.
         *   `ztzEndDate` (`string`): ISO string with `+00:00` for the end of the range.
+
+**Date arithmetic & cron (mission #7, 2026-12-18)** — DST/timezone correctness is
+the design center: calendar units (day/week/month/quarter/year) preserve
+**wall-clock** time of day across DST, absolute units (hour and below) add real
+elapsed time, month math clamps day-of-month, nonexistent wall times
+(spring-forward) normalize forward, ambiguous times (fall-back) resolve to the
+**earlier** instant, and bare ISO strings (no `Z`/offset) are interpreted as wall
+time in `options.timeZone`. All functions return `{ statusOk: false, message }`
+on bad input — they never throw. Full contracts: [`docs/date-utils.md`](docs/date-utils.md).
+
+#### 28. `addSubtractDate(date, amount, unit, options)`
+
+Calendar-correct arithmetic in an IANA zone (`options.timeZone`, default host zone). Units: `millisecond|second|minute|hour|day|week|month|quarter|year` (+ short aliases; plurals accepted). Example: `+1 day` across a spring-forward lands at the same local time-of-day; `+24 hours` does not.
+
+*   **Returns:** `{ statusOk, iso, epochMs, timeZone, local: { year, month, day, hours, minutes, seconds, milliseconds, dayOfWeek, dayName }, timeOfDayExisted }`
+
+#### 29. `datesBetween(from, to, options)`
+
+Signed count of full units (`options.unit`, default `day`) between two dates; calendar units measure wall-date distance, absolute units real elapsed time. `09:00 → 09:00` across spring-forward = `1` day but `23` hours.
+
+#### 30. `addBusinessDays(date, days, options)`
+
+Signed Mon–Fri shift skipping weekends and `options.holidays` (ISO local dates), keeping time of day. The start day never counts.
+
+#### 31–34. `startOfWeek` / `endOfWeek` / `startOfMonth` / `endOfMonth`
+
+Timezone-aware boundaries (`options.timeZone`; weeks take `options.weekStartsOn`, `0` Sunday default). Starts at `00:00:00.000`, ends at `23:59:59.999` wall time; `endOfMonth` is leap-safe.
+
+#### 35. `parseCron(expression)`
+
+Vixie 5-field grammar: `*`, numbers, `a-b` ranges (no wrap), lists, `*/n` and `a-b/n` steps, `JAN–DEC`/`SUN–SAT` names, dayOfWeek `7` = Sunday. Returns each field's allowed values plus `domRestricted`/`dowRestricted` (Vixie OR-semantics when both day fields are restricted). Invalid → `{ statusOk: false, message }`.
+
+#### 36. `nextRuns(expression, timeZone, count, options)`
+
+Up to 1000 upcoming fire times, DST-correct: gap labels (spring-forward) never fire; a repeated fall-back label fires once at the earlier instant. `options.after` (default now); returns `{ statusOk, expression, timeZone, runs: [{ iso, epochMs, local }] }` with an explanatory `message` for impossible expressions (e.g. February 31).
 
 ---
 
@@ -1973,6 +2011,78 @@ npm run test-git-utils
 
 ---
 
+## Stats Utils
+
+Deterministic statistics — **zero-dependency**, pure functions, no world access. This is the "an LLM mis-sums / mis-percentiles / mis-regresses" surface. Conventions are pinned: numeric strings are coerced; `null`/`undefined`/empty-string/boolean/non-numeric entries are dropped before computing; empty input yields `null`/`[]` (never a throw or a leaked `NaN`); median/percentile use R-7 linear interpolation; variance/stdDev are population by default (`{ sample: true }` → n-1). Full detail in [`docs/stats-utils.md`](docs/stats-utils.md).
+
+### Testing the Module
+
+```bash
+npm run test-stats-utils
+```
+
+### API Reference
+
+#### 1. `statistics(values, options)`
+
+*   **Arguments:** `values` (`Array<number|string>`), `options` (`{ sample }`, optional).
+*   **Returns:** `{ count, min, max, mean, median, mode, variance, stdDev, sample }` (`mode` is the most-frequent value(s); `[]` when all values appear once).
+
+#### 2. `percentile(values, p)`
+
+*   **Returns:** the `p` (0–100) percentile via linear interpolation, or `null` when empty.
+
+#### 3. `linearRegression(data)`
+
+*   **Arguments:** `data` — `[[x,y],…]`, `[{x,y},…]`, or plain y-values (x = index).
+*   **Returns:** `{ n, slope, intercept, r2 }` (fit fields `null` when undefined).
+
+#### 4. `movingAverage(values, options)`
+
+*   **Arguments:** `options` = `{ window = 3, align = "trailing" | "centered" }`.
+*   **Returns:** array (input length); edge windows / non-numeric-in-window are `null`.
+
+#### 5. `shannonEntropy(str)`
+
+*   **Returns:** bits per symbol (`"aaaa"` → 0, `"ab"` → 1, `"abcd"` → 2).
+
+#### 6. `histogramBins(values, options)`
+
+*   **Arguments:** `options` = `{ binCount }` (default `ceil(sqrt(n))`).
+*   **Returns:** `{ bins: [{ lower, upper, count }], edges, width, count }`.
+
+#### 7. `bucketTimeSeries(items, options)`
+
+*   **Arguments:** `options` = `{ time = "timestamp", value?, bucketMs = 86400000 }` (field names / fns; `value` omitted → each item counts 1).
+*   **Returns:** `{ buckets: [{ bucketStart, bucketEnd, count, sum }], bucketMs, skipped }` ascending.
+
+---
+
+## Data Utils
+
+Deterministic, **zero-dependency**, pure bulk-data shaping — the relational/grouping middle an LLM miscounts at scale. `key`/`predicate` take a field-name string (MCP-friendly) or a function (library use); non-array inputs are treated as empty. None mutate their input. Full detail in [`docs/data-utils.md`](docs/data-utils.md).
+
+### Testing the Module
+
+```bash
+npm run test-data-utils
+```
+
+### API Reference
+
+*   **`groupBy(arr, key)`** → `{ [keyValue]: [items…] }` (insertion order).
+*   **`countBy(arr, key)`** → `{ [keyValue]: count }`.
+*   **`aggregate(arr, { by, metrics })`** — `metrics: [{ name, field?, op ∈ sum|avg|min|max|count }]`; one row per group.
+*   **`join(left, right, on, { type = 'inner' })`** — `on` field or `[leftKey, rightKey]`; `"left"` keeps unmatched left rows.
+*   **`uniqueBy(arr, key)`** — first occurrence, order preserved.
+*   **`partition(arr, predicate)`** → `[truthy[], falsy[]]`.
+*   **`chunk(arr, size)`** — arrays of ≤ `size` (≥1).
+*   **`flatten(arr, depth = Infinity)`** — like `Array.flat`.
+*   **`pick(obj, keys)`** / **`omit(obj, keys)`** / **`renameKeys(obj, mapping)`**.
+*   **`compact(value, { dropEmpty = false })`** — recursively prune null/undefined (and `""`/`[]`/`{}` with `dropEmpty`).
+
+---
+
 ## Testing
 
 Each module has its own test suite. You can test for specific modules using the scripts defined in `package.json`.
@@ -2083,8 +2193,8 @@ paths can be passed inline (`--allowed-paths` / `MNM_ALLOWED_PATHS`) or via a
 JSON config file (`--config <path>` / `MNM_CONFIG`), and network grants for
 `fetch-url` via `--allowed-hosts` / config `networkAllowedHosts` /
 `MNM_ALLOWED_HOSTS` — the toolset selector (`--toolset primary|all|<json-file>`
-/ `MNM_TOOLSET`, defaulting to a curated **37**-tool agent set instead of the
-full **115** to keep MCP client context small — see
+/ `MNM_TOOLSET`, defaulting to a curated **46**-tool agent set instead of the
+full **143** to keep MCP client context small — see
 [`mcp/TOOLS.md`](mcp/TOOLS.md) for the tool-by-tool reference), and the
 **fail-closed boot** rule: without an explicit path grant the server refuses
 to start (the old warn-and-serve auto-safe-paths fallback is opt-in via
@@ -2092,7 +2202,7 @@ to start (the old warn-and-serve auto-safe-paths fallback is opt-in via
 to auto-detected locations). Container/systemd deployment posture — with the
 honest framing that OS-level isolation, not the permission model, is the real
 security boundary — is in [`mcp/DEPLOYMENT.md`](mcp/DEPLOYMENT.md). The full
-tool-descriptor catalog (119 descriptors) lives at
+tool-descriptor catalog (147 descriptors) lives at
 [`mcp/tools/secondary-all-tools.js`](mcp/tools/secondary-all-tools.js);
 `index.js` still exports `getMcpTools` from there, so the integration code
 above is unchanged.

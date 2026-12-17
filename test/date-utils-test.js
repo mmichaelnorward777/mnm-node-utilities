@@ -22,7 +22,9 @@ const {
     getFormattedDateStr, createTzScheduleObject,
     getISOFormattedDate, createDateRangeObject, checkDateFlow,
     getForwardDateRangeObjects, getBackwardDateRangeObjects, getDateRangeObjects,
-    getDateRangeObjectsWithIsoZeroOffset
+    getDateRangeObjectsWithIsoZeroOffset,
+    addSubtractDate, datesBetween, addBusinessDays,
+    startOfWeek, endOfWeek, startOfMonth, endOfMonth
 } = utils;
 
 runner.describe('Date Utils', () => {
@@ -267,6 +269,121 @@ runner.describe('Date Utils', () => {
         if (ranges.length > 0) {
             assertEqual(typeof ranges[0].ztzStartDate, "string");
         }
+    });
+
+    // ── Date arithmetic (mission #7, 2026-12-18) ───────────────────────────────
+    // Every test passes an explicit timeZone: CI runs Windows AND Linux hosts
+    // with different local zones, and bare ISO strings are wall-clock in the
+    // passed zone (documented contract). DST fixtures: Europe/Dublin
+    // spring-forward 2026-03-29 01:00→02:00, fall-back 2026-10-25 02:00→01:00.
+
+    runner.it('addSubtractDate: calendar +1 day preserves wall time across spring-forward', () => {
+        const r = addSubtractDate("2026-03-28T09:00:00", 1, "day", { timeZone: "Europe/Dublin" });
+        assertEqual(r.iso, "2026-03-29T08:00:00.000Z"); // 09:00 IST+1
+        assertEqual(r.local.hours, 9);
+        assertEqual(r.local.day, 29);
+        assertEqual(r.timeOfDayExisted, true);
+    });
+
+    runner.it('addSubtractDate: absolute 24h across spring-forward shifts wall time', () => {
+        const r = addSubtractDate("2026-03-28T09:00:00", 24, "hour", { timeZone: "Europe/Dublin" });
+        assertEqual(r.iso, "2026-03-29T09:00:00.000Z");
+        assertEqual(r.local.hours, 10); // 23 real hours between the two 09:00s
+    });
+
+    runner.it('addSubtractDate: nonexistent wall time (gap) normalizes forward', () => {
+        const r = addSubtractDate("2026-03-28T01:30:00", 1, "day", { timeZone: "Europe/Dublin" });
+        assertEqual(r.local.hours, 2);
+        assertEqual(r.local.minutes, 30);
+        assertEqual(r.iso, "2026-03-29T01:30:00.000Z");
+        assertEqual(r.timeOfDayExisted, false);
+    });
+
+    runner.it('addSubtractDate: ambiguous fall-back wall time resolves to EARLIER instant', () => {
+        const r = addSubtractDate("2026-10-24T01:30:00", 1, "day", { timeZone: "Europe/Dublin" });
+        assertEqual(r.iso, "2026-10-25T00:30:00.000Z"); // BST-side occurrence, not 01:30Z
+        assertEqual(r.local.hours, 1);
+        assertEqual(r.timeOfDayExisted, true);
+    });
+
+    runner.it('addSubtractDate: month arithmetic clamps day-of-month (incl. leap)', () => {
+        assertEqual(addSubtractDate("2027-01-31", 1, "month", { timeZone: "UTC" }).local.day, 28);
+        assertEqual(addSubtractDate("2024-01-31", 1, "month", { timeZone: "UTC" }).local.day, 29);
+        assertEqual(addSubtractDate("2026-03-31", -1, "month", { timeZone: "UTC" }).local.day, 28);
+        assertEqual(addSubtractDate("2028-02-29", 1, "year", { timeZone: "UTC" }).local.day, 28);
+        const q = addSubtractDate("2026-01-15", -1, "quarter", { timeZone: "UTC" });
+        assertEqual(q.local.year, 2025); assertEqual(q.local.month, 10);
+    });
+
+    runner.it('addSubtractDate: unit aliases and epoch-number input', () => {
+        assertEqual(addSubtractDate("2026-06-01", 2, "wks", { timeZone: "UTC" }).local.day, 15);
+        assertEqual(addSubtractDate(Date.UTC(2026, 0, 1), 1, "d", { timeZone: "UTC" }).iso, "2026-01-02T00:00:00.000Z");
+    });
+
+    runner.it('addSubtractDate: bare ISO string means wall time in timeZone, not UTC/host', () => {
+        assertEqual(addSubtractDate("2026-06-01T12:00:00", 0, "hour", { timeZone: "Europe/Dublin" }).iso, "2026-06-01T11:00:00.000Z"); // noon BST
+        assertEqual(addSubtractDate("2026-06-01T12:00:00", 0, "hour", { timeZone: "UTC" }).iso, "2026-06-01T12:00:00.000Z");
+        // offset-bearing string ⇒ exact instant, timeZone only labels the output
+        assertEqual(addSubtractDate("2026-06-01T12:00:00Z", 0, "hour", { timeZone: "Europe/Dublin" }).iso, "2026-06-01T12:00:00.000Z");
+    });
+
+    runner.it('addSubtractDate: rejects bad unit, non-integer amount, bad zone, bad date', () => {
+        assertEqual(addSubtractDate("2026-01-01", 1, "fortnight", { timeZone: "UTC" }).statusOk, false);
+        assertEqual(addSubtractDate("2026-01-01", 1.5, "day", { timeZone: "UTC" }).statusOk, false);
+        assertEqual(addSubtractDate("2026-01-01", 1, "day", { timeZone: "Not/AZone" }).statusOk, false);
+        assertEqual(addSubtractDate("gibberish-not-a-date", 1, "day", { timeZone: "UTC" }).statusOk, false);
+    });
+
+    runner.it('datesBetween: calendar days vs absolute hours across DST', () => {
+        assertEqual(datesBetween("2026-03-28T09:00:00", "2026-03-29T09:00:00", { timeZone: "Europe/Dublin", unit: "day" }).value, 1);
+        assertEqual(datesBetween("2026-03-28T09:00:00", "2026-03-29T09:00:00", { timeZone: "Europe/Dublin", unit: "hour" }).value, 23);
+    });
+
+    runner.it('datesBetween: complete months with clamped anniversaries, signed', () => {
+        assertEqual(datesBetween("2027-01-31", "2027-03-01", { timeZone: "UTC", unit: "month" }).value, 1);
+        assertEqual(datesBetween("2027-01-31", "2027-03-31", { timeZone: "UTC", unit: "month" }).value, 2);
+        assertEqual(datesBetween("2027-03-31", "2027-01-01", { timeZone: "UTC", unit: "month" }).value, -2);
+    });
+
+    runner.it('datesBetween: weeks, same instant, bad unit', () => {
+        assertEqual(datesBetween("2026-01-01", "2026-01-15", { timeZone: "UTC", unit: "week" }).value, 2);
+        assertEqual(datesBetween("2026-05-05", "2026-05-05", { timeZone: "UTC", unit: "day" }).value, 0);
+        assertEqual(datesBetween("2026-05-05", "2026-05-05", { timeZone: "UTC", unit: "lightyear" }).statusOk, false);
+    });
+
+    runner.it('addBusinessDays: weekend skip, holidays, both directions', () => {
+        // 2026-12-24 Thu, 2026-12-25 Fri, 2026-12-27 Sun, 2026-12-28 Mon
+        const r1 = addBusinessDays("2026-12-24T09:00:00", 1, { timeZone: "UTC" });
+        assertEqual(r1.local.day, 25); assertEqual(r1.local.dayName, "Friday");
+        const r2 = addBusinessDays("2026-12-24T09:00:00", 1, { timeZone: "UTC", holidays: ["2026-12-25"] });
+        assertEqual(r2.local.day, 28); assertEqual(r2.local.dayName, "Monday");
+        assertEqual(addBusinessDays("2026-12-27", 1, { timeZone: "UTC" }).local.day, 28);
+        assertEqual(addBusinessDays("2026-12-28", -1, { timeZone: "UTC" }).local.day, 25);
+    });
+
+    runner.it('addBusinessDays: keeps time-of-day; 0 = identity; input validation', () => {
+        const r = addBusinessDays("2026-12-24T17:45:30", 3, { timeZone: "UTC" });
+        assertEqual(r.local.hours, 17); assertEqual(r.local.minutes, 45);
+        assertEqual(addBusinessDays("2026-12-24T09:00:00", 0, { timeZone: "UTC" }).iso, "2026-12-24T09:00:00.000Z");
+        assertEqual(addBusinessDays("2026-12-24", 1.5, { timeZone: "UTC" }).statusOk, false);
+        assertEqual(addBusinessDays("2026-12-24", 200000, { timeZone: "UTC" }).statusOk, false);
+    });
+
+    runner.it('startOfWeek/endOfWeek: Sunday default, configurable start, end-of-day', () => {
+        const s = startOfWeek("2026-12-21", { timeZone: "UTC" }); // Monday
+        assertEqual(s.local.day, 20); assertEqual(s.local.dayName, "Sunday");
+        assertEqual(s.local.hours, 0); assertEqual(s.local.milliseconds, 0);
+        assertEqual(startOfWeek("2026-12-21", { timeZone: "UTC", weekStartsOn: 1 }).local.day, 21);
+        const e = endOfWeek("2026-12-21", { timeZone: "UTC" });
+        assertEqual(e.local.day, 26); assertEqual(e.local.hours, 23); assertEqual(e.local.milliseconds, 999);
+        assertEqual(startOfWeek("2026-12-21", { timeZone: "UTC", weekStartsOn: 7 }).statusOk, false);
+    });
+
+    runner.it('startOfMonth/endOfMonth: boundaries and leap February', () => {
+        const s = startOfMonth("2026-12-21", { timeZone: "UTC" });
+        assertEqual(s.local.day, 1); assertEqual(s.local.hours, 0);
+        const e = endOfMonth("2028-02-10", { timeZone: "UTC" });
+        assertEqual(e.local.day, 29); assertEqual(e.local.hours, 23); assertEqual(e.local.milliseconds, 999);
     });
 });
 

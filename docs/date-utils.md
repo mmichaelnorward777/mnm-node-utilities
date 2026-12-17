@@ -309,3 +309,152 @@ Similar to `getDateRangeObjects`, but adds ISO zero-offset strings for the start
     *   `Array<Object>`: Each object in the array includes all properties from `createDateRangeObject` plus:
         *   `ztzStartDate` (`string`): ISO string with `+00:00` for the start of the range.
         *   `ztzEndDate` (`string`): ISO string with `+00:00` for the end of the range.
+
+---
+
+## Date Arithmetic & Cron (mission #7, 2026-12-18)
+
+DST/timezone correctness is the whole point of these functions, so every
+calendar-domain computation converts the exact instant to **wall-clock parts**
+in the target IANA zone (`Intl`), does integer arithmetic on those parts, and
+re-anchors the wall time to an instant with an existence-checked offset
+resolution — never naive ms math across a DST boundary.
+
+### Shared contracts
+
+*   **Input coercion** — `Date`, epoch milliseconds (`number`), or a date
+    `string`. When a `timeZone` is in play, a **bare ISO string** (no `Z`, no
+    `±HH:MM`) is interpreted as **wall time in that zone**, never as UTC or
+    host-local (the `Date()` parsing ambiguity is a silent-error zone).
+    Offset-bearing strings (`...Z`, `...+02:00`) and epoch numbers are exact
+    instants. Exotic strings (`"May 5, 2023"`) fall back to `Date()` host-local.
+    `null` / `undefined` / `""` mean *now*.
+*   **Calendar vs absolute units** — `day`/`week`/`month`/`quarter`/`year`
+    preserve wall-clock time of day across DST (a `+1 day` step across a
+    spring-forward lands at the same local clock time). `hour` and below add
+    real elapsed time (wall time can shift when a transition intervenes).
+*   **Month clamping** — day-of-month clamps to the target month's length
+    (`2027-01-31` + 1 month → `2027-02-28`; leap-aware).
+*   **Nonexistent wall times** (spring-forward gap) — **normalized forward** to
+    the closest instant whose wall time passed the target; results carry
+    `timeOfDayExisted: false`.
+*   **Ambiguous wall times** (fall-back) — resolve to the **EARLIER** instant.
+    Consequence for cron: a label on a repeated hour fires **exactly once** per
+    wall-clock label.
+*   **No throwing** — every function returns `{ statusOk: false, message }` on
+    bad input (invalid date/unit/zone); it never throws across the MCP wire.
+*   **Result envelope** (instant results):
+
+    ```js
+    {
+      statusOk: true,
+      iso: "2026-03-29T08:00:00.000Z",     // exact instant, UTC
+      epochMs: 1774771200000,
+      timeZone: "Europe/Dublin",
+      local: { year, month, day, hours, minutes, seconds, milliseconds, dayOfWeek, dayName },
+      timeOfDayExisted: true                // false ⇒ DST-gap normalization happened
+    }
+    ```
+
+#### 28. `addSubtractDate(date, amount, unit, options)`
+
+Calendar-correct arithmetic in an IANA zone.
+
+*   **Arguments:**
+    *   `date` (`Date` | `number` | `string`, default now): Start. Bare ISO strings are wall time in `options.timeZone`.
+    *   `amount` (`integer`): Signed amount; negative subtracts.
+    *   `unit` (`string`): `millisecond|second|minute|hour|day|week|month|quarter|year` (+ short aliases: `ms`,`s`,`min`,`h`,`d`,`w`,`mo`,`q`,`y`; plural accepted).
+    *   `options` (`Object`):
+        *   `timeZone` (`string`, default host zone): IANA zone — governs input interpretation *and* output.
+*   **Returns:** result envelope.
+*   **Examples:**
+    ```js
+    addSubtractDate("2026-03-28T09:00:00", 1, "day", { timeZone: "Europe/Dublin" })
+    // → iso "2026-03-29T08:00:00.000Z", local.hours 9  — same wall time, 23 real hours
+    addSubtractDate("2026-03-28T01:30:00", 1, "day", { timeZone: "Europe/Dublin" })
+    // → local 02:30, timeOfDayExisted false — 01:30 doesn't exist on Mar 29
+    addSubtractDate("2027-01-31", 1, "month", { timeZone: "UTC" })
+    // → local.day 28 — clamped
+    ```
+
+#### 29. `datesBetween(from, to, options)`
+
+Signed count of full units between two dates.
+
+*   **Arguments:**
+    *   `from`, `to` (`Date` | `number` | `string`): Bounds (bare ISO = wall time in zone).
+    *   `options.unit` (`string`, default `"day"`): any of the units above.
+    *   `options.timeZone` (`string`, default host zone).
+*   **Returns:** `{ statusOk, unit, value }` — `value` is negative when `to`
+    precedes `from`. Calendar units count wall-date distance (`day` across DST =
+    calendar days); absolute units count real elapsed time; months count
+    *complete* month anniversaries with clamping
+    (`2027-01-31 → 2027-03-01` = 1).
+
+#### 30. `addBusinessDays(date, days, options)`
+
+Shift by business days (Mon–Fri), skipping weekends and optional holidays,
+keeping time of day.
+
+*   **Arguments:**
+    *   `date` (`Date` | `number` | `string`, default now).
+    *   `days` (`integer`): Signed; negative counts backward. The start day itself never counts.
+    *   `options.holidays` (`Array<string|Date>`): Dates to skip. A bare `YYYY-MM-DD` string is the *local* date in `options.timeZone`; anything else resolves via the shared coercion.
+    *   `options.timeZone` (`string`, default host zone).
+*   **Returns:** result envelope.
+
+#### 31. `startOfWeek(date, options)` / 32. `endOfWeek(date, options)`
+
+Week boundaries in an IANA zone.
+
+*   **Arguments:**
+    *   `date` (`Date` | `number` | `string`, default now): any instant inside the week.
+    *   `options.weekStartsOn` (`integer` 0–6, default `0` = Sunday).
+    *   `options.timeZone` (`string`, default host zone).
+*   **Returns:** result envelope at `00:00:00.000` (start) / `23:59:59.999` (end) wall time.
+
+#### 33. `startOfMonth(date, options)` / 34. `endOfMonth(date, options)`
+
+Month boundaries in an IANA zone; `endOfMonth` is leap-safe (day 0 of next month).
+
+*   **Arguments:** `date` (default now), `options.timeZone` (default host zone).
+*   **Returns:** result envelope.
+
+#### 35. `parseCron(expression)`
+
+Parses a Vixie 5-field cron expression.
+
+*   **Grammar:** `minute hour dayOfMonth month dayOfWeek` with `*`, numbers,
+    `a-b` ranges (no wrap-around), lists `a,b,c`, steps `*/n` and `a-b/n`; bare
+    `a/n` means `a–max` (Vixie). Month names `JAN`–`DEC` and day names
+    `SUN`–`SAT` are accepted (3 letters, any case). `dayOfWeek` accepts `0–7`
+    with both `0` and `7` = Sunday; a range ending at 7 (`"5-7"`) includes Sunday.
+*   **Arguments:**
+    *   `expression` (`string`).
+*   **Returns:**
+    *   Success: `{ statusOk: true, expression, minute[], hour[], dayOfMonth[], month[], dayOfWeek[], domRestricted, dowRestricted }` — each array sorted/unique.
+    *   Failure: `{ statusOk: false, expression?, message }`.
+    *   **Vixie OR-semantics:** when *both* `dayOfMonth` and `dayOfWeek` are
+        restricted (field text is not exactly `*`), a day matches if **either**
+        matches (`domRestricted && dowRestricted` flags make this explicit).
+
+#### 36. `nextRuns(expression, timeZone, count, options)`
+
+Next `count` fire times of a cron expression, DST-correct.
+
+*   **Arguments:**
+    *   `expression` (`string`).
+    *   `timeZone` (`string`, default host zone): the zone the schedule runs in.
+    *   `count` (`integer` 1–1000, default 5).
+    *   `options.after` (`Date` | `number` | `string`, default now): search start (bare ISO = wall time in zone).
+*   **Returns:**
+    *   `{ statusOk: true, expression, timeZone, runs: [{ iso, epochMs, local }] }`
+        — ascending. Impossible expressions (e.g. February 31) return zero runs
+        with a `message` (`statusOk` stays `true` — the schedule is valid, it
+        just never fires).
+*   **DST behavior (tested):**
+    *   A label inside a spring-forward gap **never fires** (Dublin `30 1 * * *` skips 2026-03-29 entirely).
+    *   A repeated fall-back label fires **once**, at the **earlier** instant
+        (Dublin 2026-10-25 `30 1` fires at `00:30Z`, not `01:30Z`).
+*   **Search window:** ~20 years — covers Feb-29 century gaps; beyond it a short
+    result carries `message: "Search window exhausted …"`.

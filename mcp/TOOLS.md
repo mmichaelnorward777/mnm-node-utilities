@@ -6,15 +6,15 @@ what does each one do, and how do I use them?**
 
 ## How tool selection works
 
-The full catalog is 119 descriptors in
+The full catalog is 147 descriptors in
 [`tools/secondary-all-tools.js`](tools/secondary-all-tools.js)
 (moved from the repo root `tools.js` on 2026-12-14; the library's `index.js`
 still re-exports it as `getMcpTools`). From that catalog the server registers:
 
 | `--toolset` value / `MNM_TOOLSET` | Registered | Contents |
 |---|---|---|
-| `primary` (**default**) | **37** | Curated agent set — everything below in [Primary reference](#primary-reference-37-tools-default) |
-| `all` | **115** | Full catalog plus the 8 callback-registry tools, minus the 12 `isSync` variants (always skipped — each has an async counterpart) |
+| `primary` (**default**) | **46** | Curated agent set — everything below in [Primary reference](#primary-reference-46-tools-default) |
+| `all` | **143** | Full catalog plus the 8 callback-registry tools, minus the 12 `isSync` variants (always skipped — each has an async counterpart) |
 | `<path.json>` | exactly what you list | JSON array of `urlName`s or `{ "tools": [...] }`; unknown names fail the boot |
 
 The 12 `isSync` variants (`readdir-sync`, `read-file-sync`, `append-file-sync`, …)
@@ -32,7 +32,7 @@ console.log([...names].sort().join('\n'));
 "
 ```
 
-That prints the catalog's 119 names. Eight more appear only after the callback
+That prints the catalog's 147 names. Eight more appear only after the callback
 registry is initialized at server boot: `register-callback`,
 `get-callback-status`, `remove-callback`, `list-callbacks`,
 `clear-callback-registry`, plus callback-id versions of `moderator`,
@@ -65,11 +65,35 @@ on its `cwd`. Grant paths with `--allowed-paths` / `--config` — see
 [README.md](README.md#configuration--userallowedpaths). `fetch-url` is gated
 by the separate [network allowlist](README.md#configuration--network-gating-fetch-url).
 
+### Tool annotations (auto-allow vs. prompt)
+
+Every registered tool publishes standard MCP `annotations`
+(`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`), so a
+compliant client can **auto-allow read-only tools and prompt only on mutating or
+code-executing ones** — the classification your hardening already implies, made
+machine-readable. It lives in one auditable table,
+[`tools/tool-annotations.js`](tools/tool-annotations.js):
+
+| Class | Examples | readOnly | destructive | openWorld |
+|---|---|:---:|:---:|:---:|
+| Pure compute / fs reads | `date-*`, `url-*`, `object-*`, `hash-*`, `read-file`, `search-in-files`, `git-read-only` | ✓ | — | — |
+| Network (gated) | `fetch-url` | ✓ | — | ✓ |
+| fs mutations | `write-file`, `append-file`, `delete-*`, `mkdir`, `create-dir-path` | — | ✓ | — |
+| Local exec | `run-system-command`, `spawn-on-child-process` | — | ✓ | ✓ |
+| Callback registry (opt-in) | `register-callback`/`debounce` → ✓✓✓; `moderator`/`wait-for-condition` → run code (openWorld, non-destructive); `remove-callback`/`clear-callback-registry` → destructive | | | |
+
+(`idempotentHint` is published only on non-read-only tools, always `false` — we
+under-claim so no client auto-retries a mutation. `openWorldHint` is omitted when
+false to keep `tools/list` lean.) A descriptor may override the table by setting
+`metadata.annotations`. **When you add a new fs-mutating tool, add it to
+`DESTRUCTIVE_FS`** or it falls through to `readOnlyHint: true`; the smoke test
+guards the load-bearing names.
+
 ---
 
-## Primary reference (37 tools — default)
+## Primary reference (46 tools — default)
 
-### Date & time (5) — deterministic math only; formatting was judged native-LLM work
+### Date & time (8) — deterministic math only; formatting was judged native-LLM work
 | Tool | Arguments | Returns |
 |---|---|---|
 | `create-tz-schedule-object` | `scheduledDate`, `timeOfDay`, `timeZone` | Full schedule object with ISO strings resolved for the business timezone (DST-safe) |
@@ -77,6 +101,9 @@ by the separate [network allowlist](README.md#configuration--network-gating-fetc
 | `to-local-business-time-zone` | `date`, `businessTimeZone` | UTC date converted into the business timezone |
 | `to-iso-zero-offset` | `input`, `tz` | ISO string with `+00:00` offset, normalized for the given timezone |
 | `get-date-range-objects` | `startDate`, `endDate` | Array of month-by-month range objects; direction auto-detected |
+| `add-subtract-date` | `date?`, `amount`, `unit`, `timeZone?` | DST-safe arithmetic (wall-clock calendar units, clamped months) → `{ statusOk, iso, epochMs, local, timeOfDayExisted }` |
+| `add-business-days` | `date?`, `days`, `holidays?`, `timeZone?` | Signed Mon–Fri shift skipping weekends/holidays, keeps time of day |
+| `next-runs` | `expression`, `timeZone?`, `count?` (5), `after?` | Up to 1000 cron fire times — gap labels never fire, fall-back fires once |
 
 ### File system (17) — all permission-gated against your grants
 | Tool | Arguments | Returns / needs |
@@ -148,15 +175,29 @@ by the separate [network allowlist](README.md#configuration--network-gating-fetc
 
 ---
 
-## `--toolset all` — the 78 additional tools
+### Statistics (2) — arithmetic an LLM miscomputes
+- `statistics` — count/min/max/mean/median/mode/variance/stdDev over a numeric array (population, or `sample: true`).
+- `shannon-entropy` — bits per symbol; a deterministic "is this random / a secret?" signal.
 
-Full argument-level reference for all 115 lives in
+### Data shaping (4) — relational/grouping ops wrong at scale
+- `group-by` — group objects by a field.
+- `aggregate` — group + reduce (`sum`/`avg`/`min`/`max`/`count`).
+- `join` — relational inner/left join on a key.
+- `compact` — recursively prune nulls/empties (also a context-saver).
+
+*(percentile, linear-regression, moving-average, histogram-bins, bucket-time-series,
+count-by, unique-by, partition, chunk, flatten, pick, omit, rename-keys are the
+secondary stats/data tools — available with `--toolset all`.)*
+
+## `--toolset all` — the 97 additional tools
+
+Full argument-level reference for all 143 lives in
 [`docs/mcp.md`](../docs/mcp.md); this is the map of what you *gain* beyond
 primary and what to watch:
 
 | Group | Adds | Highlights / cautions |
 |---|---|---|
-| Date | 22 | All the formatters/getters (`date-time-object`, `formatted-date`, `fix-time-str`, month walkers…) and the forward/backward range variants |
+| Date | 28 | All the formatters/getters (`date-time-object`, `formatted-date`, `fix-time-str`, month walkers…), the forward/backward range variants, plus the secondary arithmetic/cron pair-mates (`dates-between`, `parse-cron`, `start-of-week`/`end-of-week`, `start-of-month`/`end-of-month`) |
 | File system | 20 | Bulk sub-cases (`delete-all-files-in-dir-path`, `delete-all-empty-*`), emptiness checks (quirk: unreadable → `true`), `mime-types` whole-table dump, path helpers (`base-name`, `get-parent-dir`, `get-file-ext`), `get-app-data-dir-path`, extra listing variants |
 | General | 8 | `enumerate`, `slow-down`, `replace-with-forward-slash`, `get-numeric-value`, `get-validated-string-value` — plus the callback-id `moderator`, `wait-for-condition`, `debounce` (see the callback subsystem row) |
 | Node | 1 | `spawn-on-child-process` — demoted from primary 2026-12-16 (untracked forks, no kill path); opt in only where intended |

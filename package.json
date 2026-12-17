@@ -16,6 +16,8 @@
     "hash-utils.js",
     "network-utils.js",
     "git-utils.js",
+    "stats-utils.js",
+    "data-utils.js",
     "mcp/tools/secondary-all-tools.js",
     "callbacks-registry.js",
     "helpers/",
@@ -23,6 +25,7 @@
   ],
   "scripts": {
     "test-date": "node ./test/date-utils-test.js",
+    "test-cron-utils": "node ./test/cron-utils-test.js",
     "test-file-system": "node ./test/file-system-utils-test.js",
     "test-string-utils": "node ./test/string-utils-test.js",
     "test-url-utils": "node ./test/url-utils-test.js",
@@ -32,7 +35,9 @@
     "test-objects-array-utils": "node ./test/objects-array-utils-test.js",
     "test-hash-utils": "node ./test/hash-utils-test.js",
     "test-git-utils": "node ./test/git-utils-test.js",
-    "test-network-utils": "node ./test/network-utils-test.js"
+    "test-network-utils": "node ./test/network-utils-test.js",
+    "test-stats-utils": "node ./test/stats-utils-test.js",
+    "test-data-utils": "node ./test/data-utils-test.js"
   },
   "keywords": [
     "nodejs",

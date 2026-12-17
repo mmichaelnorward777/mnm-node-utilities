@@ -1,6 +1,6 @@
 /**
- * The COMPLETE MCP tool-descriptor catalog for mnm-node-utilities (119 descriptors;
- * the callback registry adds 8 more at runtime → 127 total, 115 registrable).
+ * The COMPLETE MCP tool-descriptor catalog for mnm-node-utilities (147 descriptors;
+ * the callback registry adds 8 more at runtime → 155 total, 142 registrable).
  *
  * Relocated here from the repository root (`tools.js`) on 2026-12-14 so the MCP
  * tool layer lives with the MCP server. The root `index.js` still re-exports
@@ -11,6 +11,23 @@
  * a subset via its toolset option (see mcp/tools/primary-reduced.js).
  */
 export default function getMcpTools(z, utils) {
+  // Shared schema fragments (mission #7 date-arithmetic family).
+  const localParts = z.object({
+    year: z.number(), month: z.number(), day: z.number(),
+    hours: z.number(), minutes: z.number(), seconds: z.number(), milliseconds: z.number(),
+    dayOfWeek: z.number().describe("0 = Sunday … 6 = Saturday"),
+    dayName: z.string()
+  });
+  const dateResult = z.object({
+    statusOk: z.boolean(),
+    message: z.string().optional().describe("Failure reason when statusOk is false"),
+    iso: z.string().optional().describe("Exact instant, UTC ISO"),
+    epochMs: z.number().optional(),
+    timeZone: z.string(),
+    local: localParts.optional().describe("Wall-clock breakdown in timeZone"),
+    timeOfDayExisted: z.boolean().optional().describe("false when a nonexistent wall time (DST gap) was normalized forward")
+  });
+  const calendarUnits = z.enum(["millisecond", "second", "minute", "hour", "day", "week", "month", "quarter", "year"]);
   const mcpTools = {
     // DATE-UTILS
     formattedDate: {
@@ -2467,6 +2484,491 @@ export default function getMcpTools(z, utils) {
       },
       handler: async ({ cwd, subcommand, args, timeoutMs }) => {
         const result = await utils.gitReadOnly(cwd, subcommand, args ?? [], { timeoutMs });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    statistics: {
+      urlName: "statistics",
+      title: "Descriptive Statistics",
+      description: "count/min/max/mean/median/mode/variance/stdDev over numeric values (non-finite entries ignored). Population variance by default; { sample: true } uses the n-1 divisor. Empty input returns nulls, never a throw.",
+      inputSchema: z.object({
+        values: z.array(z.any()).describe("Numeric values; non-finite entries are filtered out"),
+        sample: z.boolean().optional().default(false).describe("Sample (n-1) variance/stdDev instead of population")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          count: z.number(),
+          min: z.number().nullable(),
+          max: z.number().nullable(),
+          mean: z.number().nullable(),
+          median: z.number().nullable(),
+          mode: z.array(z.number()),
+          variance: z.number().nullable(),
+          stdDev: z.number().nullable(),
+          sample: z.boolean()
+        })
+      }),
+      metadata : {
+        group : "stats-utillities",
+      },
+      handler: async ({ values, sample }) => {
+        const result = utils.statistics(values, { sample });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    percentile: {
+      urlName: "percentile",
+      title: "Percentile",
+      description: "Percentile p (0-100) via linear interpolation between closest ranks (R-7 / NumPy default). null on empty input.",
+      inputSchema: z.object({
+        values: z.array(z.any()).describe("Numeric values"),
+        p: z.number().describe("Percentile, 0-100")
+      }),
+      outputSchema: z.object({
+        result: z.number().nullable().describe("Interpolated percentile (null if no numeric input)")
+      }),
+      metadata : {
+        group : "stats-utillities",
+      },
+      handler: async ({ values, p }) => {
+        const result = utils.percentile(values, p);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    linearRegression: {
+      urlName: "linear-regression",
+      title: "Linear Regression (OLS)",
+      description: "Ordinary least-squares fit. Accepts [[x,y],…], [{x,y},…], or plain y-values (x=index). Returns slope/intercept/r2; nulls when undefined (<2 points or all x equal).",
+      inputSchema: z.object({
+        data: z.array(z.any()).describe("[x,y] pairs, {x,y} objects, or y-values (x=index)")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          n: z.number(),
+          slope: z.number().nullable(),
+          intercept: z.number().nullable(),
+          r2: z.number().nullable()
+        })
+      }),
+      metadata : {
+        group : "stats-utillities",
+      },
+      handler: async ({ data }) => {
+        const result = utils.linearRegression(data);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    movingAverage: {
+      urlName: "moving-average",
+      title: "Moving Average",
+      description: "Trailing (default) or centered moving average. Output length equals input; windows reaching past the edges or containing a non-numeric entry are null.",
+      inputSchema: z.object({
+        values: z.array(z.any()).describe("Numeric series"),
+        window: z.number().optional().default(3).describe("Window size (default 3)"),
+        align: z.enum(["trailing", "centered"]).optional().default("trailing").describe("Window alignment")
+      }),
+      outputSchema: z.object({
+        result: z.array(z.number().nullable()).describe("Moving averages (null where undefined)")
+      }),
+      metadata : {
+        group : "stats-utillities",
+      },
+      handler: async ({ values, window, align }) => {
+        const result = utils.movingAverage(values, { window, align });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    shannonEntropy: {
+      urlName: "shannon-entropy",
+      title: "Shannon Entropy",
+      description: "Shannon entropy in bits per symbol over Unicode code points — a deterministic 'is this random / a secret / compressed?' signal an LLM cannot compute. \"aaaa\" → 0, \"ab\" → 1.",
+      inputSchema: z.object({
+        str: z.string().describe("Input string")
+      }),
+      outputSchema: z.object({
+        result: z.number().describe("Bits per symbol (0 for empty or single-symbol input)")
+      }),
+      metadata : {
+        group : "stats-utillities",
+      },
+      handler: async ({ str }) => {
+        const result = utils.shannonEntropy(str);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    histogramBins: {
+      urlName: "histogram-bins",
+      title: "Histogram Bins",
+      description: "Equal-width histogram over numeric values. binCount defaults to ceil(sqrt(n)); all-equal values fall into one unit-wide bin; max value lands in the last (inclusive) bin.",
+      inputSchema: z.object({
+        values: z.array(z.any()).describe("Numeric values"),
+        binCount: z.number().optional().describe("Bin count (default ceil(sqrt(n)))")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          bins: z.array(z.object({ lower: z.number(), upper: z.number(), count: z.number() })),
+          edges: z.array(z.number()),
+          width: z.number(),
+          count: z.number()
+        })
+      }),
+      metadata : {
+        group : "stats-utillities",
+      },
+      handler: async ({ values, binCount }) => {
+        const result = utils.histogramBins(values, { binCount });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    bucketTimeSeries: {
+      urlName: "bucket-time-series",
+      title: "Bucket Time Series",
+      description: "Group items into fixed-size epoch-ms buckets by a time field (epoch number, Date, or parseable string), summing a value field (each item counts 1 when value is omitted). Returns ascending buckets + a skipped count.",
+      inputSchema: z.object({
+        items: z.array(z.any()).describe("Items to bucket"),
+        time: z.string().optional().default("timestamp").describe("Field resolving to a Date/epoch/string (default 'timestamp')"),
+        value: z.string().optional().describe("Field to sum; omit to count each item as 1"),
+        bucketMs: z.number().optional().default(86400000).describe("Bucket width in ms (default 86400000 = 1 day)")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          buckets: z.array(z.object({ bucketStart: z.number(), bucketEnd: z.number(), count: z.number(), sum: z.number() })),
+          bucketMs: z.number(),
+          skipped: z.number()
+        })
+      }),
+      metadata : {
+        group : "stats-utillities",
+      },
+      handler: async ({ items, time, value, bucketMs }) => {
+        const result = utils.bucketTimeSeries(items, { time, value, bucketMs });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    groupBy: {
+      urlName: "group-by",
+      title: "Group By",
+      description: "Group an array of objects by a field name into { [keyValue]: [items…] }, insertion order preserved.",
+      inputSchema: z.object({ items: z.array(z.any()).describe("Array to group"), key: z.string().describe("Field name to group by") }),
+      outputSchema: z.object({ result: z.record(z.array(z.any())) }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ items, key }) => {
+        const result = utils.groupBy(items, key);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    countBy: {
+      urlName: "count-by",
+      title: "Count By",
+      description: "Count array items per value of a field: { [keyValue]: count }.",
+      inputSchema: z.object({ items: z.array(z.any()).describe("Array"), key: z.string().describe("Field name") }),
+      outputSchema: z.object({ result: z.record(z.number()) }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ items, key }) => {
+        const result = utils.countBy(items, key);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    aggregate: {
+      urlName: "aggregate",
+      title: "Aggregate (group + reduce)",
+      description: "Group by a field and reduce metrics: [{ name, field?, op ∈ sum|avg|min|max|count }]. Returns one row per group in first-seen order.",
+      inputSchema: z.object({
+        items: z.array(z.any()).describe("Records"),
+        by: z.string().describe("Field to group by"),
+        metrics: z.array(z.object({ name: z.string(), field: z.string().optional(), op: z.enum(["sum", "avg", "min", "max", "count"]).optional() })).describe("Metrics to compute")
+      }),
+      outputSchema: z.object({ result: z.array(z.record(z.any())) }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ items, by, metrics }) => {
+        const result = utils.aggregate(items, { by, metrics });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    join: {
+      urlName: "join",
+      title: "Join (relational)",
+      description: "Join two arrays of objects on a key field (or [leftKey, rightKey]). type inner|left. Merged rows are { ...left, ...right }.",
+      inputSchema: z.object({
+        left: z.array(z.any()).describe("Left records"),
+        right: z.array(z.any()).describe("Right records"),
+        on: z.union([z.string(), z.array(z.string())]).describe("Key field, or [leftKey, rightKey]"),
+        type: z.enum(["inner", "left"]).optional().default("inner").describe("Join type (default inner)")
+      }),
+      outputSchema: z.object({ result: z.array(z.record(z.any())) }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ left, right, on, type }) => {
+        const result = utils.join(left, right, on, { type });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    uniqueBy: {
+      urlName: "unique-by",
+      title: "Unique By",
+      description: "Dedupe an array of objects by a field, keeping the first occurrence, order preserved.",
+      inputSchema: z.object({ items: z.array(z.any()).describe("Array"), key: z.string().describe("Field name") }),
+      outputSchema: z.object({ result: z.array(z.any()) }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ items, key }) => {
+        const result = utils.uniqueBy(items, key);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    partition: {
+      urlName: "partition",
+      title: "Partition",
+      description: "Split an array into [truthy, falsy] by a field's truthiness: [[matched…], [rest…]].",
+      inputSchema: z.object({ items: z.array(z.any()).describe("Array"), predicate: z.string().describe("Field name tested for truthiness") }),
+      outputSchema: z.object({ result: z.tuple([z.array(z.any()), z.array(z.any())]) }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ items, predicate }) => {
+        const result = utils.partition(items, predicate);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    chunk: {
+      urlName: "chunk",
+      title: "Chunk",
+      description: "Split an array into consecutive arrays of at most `size` elements (size clamped to ≥1).",
+      inputSchema: z.object({ items: z.array(z.any()).describe("Array"), size: z.number().describe("Max chunk size") }),
+      outputSchema: z.object({ result: z.array(z.array(z.any())) }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ items, size }) => {
+        const result = utils.chunk(items, size);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    flatten: {
+      urlName: "flatten",
+      title: "Flatten",
+      description: "Flatten a nested array up to `depth` (default Infinity).",
+      inputSchema: z.object({ items: z.array(z.any()).describe("Nested array"), depth: z.number().optional().describe("Depth to flatten (default Infinity)") }),
+      outputSchema: z.object({ result: z.array(z.any()) }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ items, depth }) => {
+        const result = utils.flatten(items, depth);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    pick: {
+      urlName: "pick",
+      title: "Pick Keys",
+      description: "Return a new object containing only the listed keys that are present.",
+      inputSchema: z.object({ object: z.record(z.any()).describe("Source object"), keys: z.array(z.string()).describe("Keys to keep") }),
+      outputSchema: z.object({ result: z.record(z.any()) }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ object, keys }) => {
+        const result = utils.pick(object, keys);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    omit: {
+      urlName: "omit",
+      title: "Omit Keys",
+      description: "Return a shallow copy without the listed keys.",
+      inputSchema: z.object({ object: z.record(z.any()).describe("Source object"), keys: z.array(z.string()).describe("Keys to remove") }),
+      outputSchema: z.object({ result: z.record(z.any()) }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ object, keys }) => {
+        const result = utils.omit(object, keys);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    renameKeys: {
+      urlName: "rename-keys",
+      title: "Rename Keys",
+      description: "Shallow copy with keys renamed via a { oldKey: newKey } mapping.",
+      inputSchema: z.object({ object: z.record(z.any()).describe("Source object"), mapping: z.record(z.string()).describe("oldKey → newKey") }),
+      outputSchema: z.object({ result: z.record(z.any()) }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ object, mapping }) => {
+        const result = utils.renameKeys(object, mapping);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    compact: {
+      urlName: "compact",
+      title: "Compact / Prune",
+      description: "Recursively drop null/undefined (and, with dropEmpty, \"\"/[]/{}) — also a context-saver. Pure copy.",
+      inputSchema: z.object({ value: z.any().describe("Value to prune"), dropEmpty: z.boolean().optional().default(false).describe("Also drop empty string/array/object") }),
+      outputSchema: z.object({ result: z.any() }),
+      metadata: { group: "data-utillities" },
+      handler: async ({ value, dropEmpty }) => {
+        const result = utils.compact(value, { dropEmpty });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    // DATE ARITHMETIC & CRON (mission #7, 2026-12-18) — DST-correct math the
+    // model cannot do unaided; contracts documented in docs/date-utils.md.
+    addSubtractDate: {
+      urlName: "add-subtract-date",
+      title: "Add / Subtract Date (TZ-safe)",
+      description: "Calendar-correct arithmetic in an IANA zone. day/week/month/quarter/year preserve WALL-CLOCK time of day across DST; hour-and-below add real elapsed time; month math clamps day-of-month (Jan-31 + 1 month → Feb-28/29). Bare ISO strings are wall time in timeZone; offset/Z strings, epoch ms are exact instants. Nonexistent wall times (spring-forward) normalize forward (timeOfDayExisted:false); ambiguous (fall-back) resolve EARLIER. Bad input → statusOk:false, never throws.",
+      inputSchema: z.object({
+        date: z.union([z.string(), z.number()]).optional().describe("Start (default now). Bare ISO = wall time in timeZone"),
+        amount: z.number().int().describe("Signed integer amount; negative subtracts"),
+        unit: calendarUnits.describe("Unit of amount"),
+        timeZone: z.string().optional().describe("IANA zone (default: server host zone) — governs input interpretation and output")
+      }),
+      outputSchema: z.object({ result: dateResult }),
+      metadata: { group: "date-utillities" },
+      handler: async ({ date, amount, unit, timeZone }) => {
+        const result = utils.addSubtractDate(date, amount, unit, { timeZone });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    datesBetween: {
+      urlName: "dates-between",
+      title: "Dates Between (signed full-unit count)",
+      description: "Integer full units between two dates in an IANA zone, negative when to precedes from. Calendar units (day/week/month/quarter/year) measure wall-date distance with clamped anniversaries; hour-and-below measure real elapsed time — 09:00→09:00 across spring-forward is 1 day but 23 hours. Bare ISO strings are wall time in timeZone.",
+      inputSchema: z.object({
+        from: z.union([z.string(), z.number()]).describe("Start (bare ISO = wall time in timeZone)"),
+        to: z.union([z.string(), z.number()]).describe("End"),
+        unit: calendarUnits.optional().default("day").describe("Unit of the returned count (default day)"),
+        timeZone: z.string().optional().describe("IANA zone (default: server host zone)")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          unit: z.string().optional(),
+          value: z.number().optional().describe("Signed count of full units")
+        })
+      }),
+      metadata: { group: "date-utillities" },
+      handler: async ({ from, to, unit, timeZone }) => {
+        const result = utils.datesBetween(from, to, { unit, timeZone });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    addBusinessDays: {
+      urlName: "add-business-days",
+      title: "Add Business Days",
+      description: "Shift a date by signed business days (Mon–Fri, skipping weekends and optional holidays) keeping wall time of day, in an IANA zone. Holidays accept bare ISO dates (YYYY-MM-DD, the local date in timeZone) or any parseable date. Start day itself never counts.",
+      inputSchema: z.object({
+        date: z.union([z.string(), z.number()]).optional().describe("Start (default now). Bare ISO = wall time in timeZone"),
+        days: z.number().int().describe("Signed business-day count; negative goes back"),
+        holidays: z.array(z.string()).optional().describe("Holiday dates to skip (ISO local dates recommended)"),
+        timeZone: z.string().optional().describe("IANA zone (default: server host zone)")
+      }),
+      outputSchema: z.object({ result: dateResult }),
+      metadata: { group: "date-utillities" },
+      handler: async ({ date, days, holidays, timeZone }) => {
+        const result = utils.addBusinessDays(date, days, { holidays, timeZone });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    startOfWeek: {
+      urlName: "start-of-week",
+      title: "Start Of Week",
+      description: "First instant (00:00:00.000 wall) of the week containing the date, in an IANA zone. weekStartsOn: 0 Sunday (default) … 6 Saturday.",
+      inputSchema: z.object({
+        date: z.union([z.string(), z.number()]).optional().describe("Any instant inside the week (default now)"),
+        weekStartsOn: z.number().int().min(0).max(6).optional().default(0).describe("First day of week (0=Sunday)"),
+        timeZone: z.string().optional().describe("IANA zone (default: server host zone)")
+      }),
+      outputSchema: z.object({ result: dateResult }),
+      metadata: { group: "date-utillities" },
+      handler: async ({ date, weekStartsOn, timeZone }) => {
+        const result = utils.startOfWeek(date, { weekStartsOn, timeZone });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    endOfWeek: {
+      urlName: "end-of-week",
+      title: "End Of Week",
+      description: "Last instant (23:59:59.999 wall) of the week containing the date, in an IANA zone. weekStartsOn: 0 Sunday (default) … 6 Saturday.",
+      inputSchema: z.object({
+        date: z.union([z.string(), z.number()]).optional().describe("Any instant inside the week (default now)"),
+        weekStartsOn: z.number().int().min(0).max(6).optional().default(0).describe("First day of week (0=Sunday)"),
+        timeZone: z.string().optional().describe("IANA zone (default: server host zone)")
+      }),
+      outputSchema: z.object({ result: dateResult }),
+      metadata: { group: "date-utillities" },
+      handler: async ({ date, weekStartsOn, timeZone }) => {
+        const result = utils.endOfWeek(date, { weekStartsOn, timeZone });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    startOfMonth: {
+      urlName: "start-of-month",
+      title: "Start Of Month",
+      description: "First instant (1st, 00:00:00.000 wall) of the month containing the date, in an IANA zone.",
+      inputSchema: z.object({
+        date: z.union([z.string(), z.number()]).optional().describe("Any instant inside the month (default now)"),
+        timeZone: z.string().optional().describe("IANA zone (default: server host zone)")
+      }),
+      outputSchema: z.object({ result: dateResult }),
+      metadata: { group: "date-utillities" },
+      handler: async ({ date, timeZone }) => {
+        const result = utils.startOfMonth(date, { timeZone });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    endOfMonth: {
+      urlName: "end-of-month",
+      title: "End Of Month",
+      description: "Last instant (last day, 23:59:59.999 wall) of the month containing the date, in an IANA zone — leap-safe.",
+      inputSchema: z.object({
+        date: z.union([z.string(), z.number()]).optional().describe("Any instant inside the month (default now)"),
+        timeZone: z.string().optional().describe("IANA zone (default: server host zone)")
+      }),
+      outputSchema: z.object({ result: dateResult }),
+      metadata: { group: "date-utillities" },
+      handler: async ({ date, timeZone }) => {
+        const result = utils.endOfMonth(date, { timeZone });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    parseCron: {
+      urlName: "parse-cron",
+      title: "Parse Cron Expression",
+      description: "Parse a Vixie 5-field cron expression (minute hour dayOfMonth month dayOfWeek): \"*\", numbers, a-b ranges (no wrap), lists, */n and a-b/n steps; JAN–DEC and SUN–SAT names; dayOfWeek 7 = Sunday (\"5-7\" → Fri/Sat/Sun). Returns each field's allowed values plus domRestricted/dowRestricted (Vixie OR-semantics when both restricted). Invalid → statusOk:false with message.",
+      inputSchema: z.object({
+        expression: z.string().describe("5 whitespace-separated cron fields, e.g. \"*/15 9-17 * * 1-5\"")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          expression: z.string().optional(),
+          minute: z.array(z.number()).optional(),
+          hour: z.array(z.number()).optional(),
+          dayOfMonth: z.array(z.number()).optional(),
+          month: z.array(z.number()).optional(),
+          dayOfWeek: z.array(z.number()).optional(),
+          domRestricted: z.boolean().optional(),
+          dowRestricted: z.boolean().optional()
+        })
+      }),
+      metadata: { group: "date-utillities" },
+      handler: async ({ expression }) => {
+        const result = utils.parseCron(expression);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    nextRuns: {
+      urlName: "next-runs",
+      title: "Next Cron Runs (DST-safe)",
+      description: "Up to 1000 upcoming fire times of a cron expression in an IANA zone — DST-correct: labels inside a spring-forward gap never fire; a repeated fall-back label fires once at the EARLIER instant; Vixie dom/dow OR-semantics honored. Defaults: after=now, count=5. Impossible expressions (Feb 31) return zero runs with an explanatory message.",
+      inputSchema: z.object({
+        expression: z.string().describe("Vixie 5-field cron expression"),
+        timeZone: z.string().optional().describe("IANA zone the schedule runs in (default: server host zone)"),
+        count: z.number().int().min(1).max(1000).optional().default(5).describe("How many fire times (default 5)"),
+        after: z.union([z.string(), z.number()]).optional().describe("Search start (default now). Bare ISO = wall time in timeZone")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          expression: z.string(),
+          timeZone: z.string(),
+          runs: z.array(z.object({ iso: z.string(), epochMs: z.number(), local: localParts }))
+        })
+      }),
+      metadata: { group: "date-utillities" },
+      handler: async ({ expression, timeZone, count, after }) => {
+        const result = utils.nextRuns(expression, timeZone, count, { after });
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     }

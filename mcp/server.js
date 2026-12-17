@@ -44,6 +44,7 @@ import { z } from "zod";
 import getUtilities, { initializeCallbackRegistry } from "../index.js";
 import getMcpTools from "./tools/secondary-all-tools.js";
 import { PRIMARY_TOOL_NAMES } from "./tools/primary-reduced.js";
+import { annotationsFor } from "./tools/tool-annotations.js";
 
 const SERVER_NAME = "mnm-node-utilities";
 
@@ -437,6 +438,11 @@ function registerTools(server, tools) {
         description: tool.description,
         inputSchema: tool.inputSchema,
         ...(hasOutputSchema ? { outputSchema: tool.outputSchema } : {}),
+        // Standard MCP tool annotations (readOnly/destructive/idempotent/openWorld)
+        // so clients can auto-allow read-only tools and prompt on destructive ones.
+        // A descriptor may override via metadata.annotations; otherwise the central
+        // tool-annotations table classifies it (mission #6a).
+        annotations: tool.metadata?.annotations ?? annotationsFor(tool.urlName),
         _meta: { group: tool.metadata?.group ?? "uncategorized" }
       },
       buildHandler(tool, hasOutputSchema)

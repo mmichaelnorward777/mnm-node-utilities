@@ -1,9 +1,9 @@
 /**
  * PRIMARY REDUCED TOOLSET — the curated default for the MCP server.
  *
- * Selected 2026-12-14 (see current-agenda.md session log), extended 2026-12-16,
- * from the full catalog in `secondary-all-tools.js` (119 descriptors + 8 added
- * by the callback registry = 127 total; 115 registrable when unrestricted).
+ * Selected 2026-12-14 (see current-agenda.md session log), extended 2026-12-16/18,
+ * from the full catalog in `secondary-all-tools.js` (147 descriptors + 8 added
+ * by the callback registry = 155 total; 142 registrable when unrestricted).
  *
  * Selection principle: a tool earns a slot ONLY if it
  *   1. does something an agent gets WRONG unaided (deterministic date/TZ/URL
@@ -22,12 +22,15 @@
  * toolset file) to shape the server's surface.
  */
 export const PRIMARY_TOOL_NAMES = [
-  // --- Date: only deterministic math I'd get wrong unaided (5)
+  // --- Date: only deterministic math I'd get wrong unaided (8)
   "create-tz-schedule-object",
   "get-offset-minutes-for-timezone",
   "to-local-business-time-zone",
   "to-iso-zero-offset",
   "get-date-range-objects",
+  "add-subtract-date",              // TZ/DST-safe arithmetic (mission #7) — naive ms math is wrong
+  "add-business-days",              // weekend/holiday stepping — miscounted unaided
+  "next-runs",                      // cron next-fire across DST — the canonical LLM-wrong case
 
   // --- File system: the permission-gated sandbox core (17)
   "get-user-allowed-paths",       // see my own sandbox
@@ -61,6 +64,10 @@ export const PRIMARY_TOOL_NAMES = [
   // --- Hash: uncomputable-by-LLM digest work — download verification/dedupe (1)
   "hash-file",                    // (hash-string lives in the secondary set)
 
+  // --- Statistics: arithmetic an LLM miscomputes (2)
+  "statistics",                   // mean/median/mode/variance/stdDev — mis-sums unaided
+  "shannon-entropy",              // bits/symbol — "is this random/a secret?" (uncomputable)
+
   // --- Git: repo visibility without the write vectors (1)
   "git-read-only",
 
@@ -72,6 +79,12 @@ export const PRIMARY_TOOL_NAMES = [
   "sort-objects-by-prop-name",
   "filter-unlisted-objects",
   "get-all-object-keys",
+
+  // --- Data shaping: relational/grouping ops wrong at scale (4)
+  "group-by",                     // group objects by a field
+  "aggregate",                    // group + sum/avg/count (LLMs mis-reduce)
+  "join",                         // relational join — misaligned unaided
+  "compact",                      // prune nulls/empties (also context-saving)
 
   // --- URL: decomposition/encoding — my #2 silent-error zone (5)
   "url-to-query-string-object",

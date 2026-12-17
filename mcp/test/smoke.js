@@ -9,7 +9,7 @@
  *   2. tools/list metadata (outputSchema publication, _meta.group, isSync skips)
  *   3. primary-set tool calls incl. append/search-truncation/hash known vector/
  *      git read-only allow+block, permission-denied read-file
- *   4. --toolset all: 115 registered, callback registry lifecycle
+ *   4. --toolset all: 143 registered, callback registry lifecycle
  *      (register → list → get-status → clear), date-time-object content, base64
  *   5. MNM_TOOLSET env var
  *   6. custom toolset JSON file (bare array of urlNames)
@@ -141,6 +141,19 @@ async function main() {
     ok(listedTool?._meta?.group === "date-utillities", "metadata.group exposed via _meta");
     ok(!names.has("readdir-sync"), "isSync variant readdir-sync NOT registered");
 
+    // 2b. MCP tool annotations (mission #6a) — clients key auto-allow/prompt off these
+    const ann = (n) => tools.find((t) => t.name === n)?.annotations;
+    ok(ann("read-file")?.readOnlyHint === true, "annotation: read-file readOnlyHint=true", JSON.stringify(ann("read-file")));
+    ok(ann("search-in-files")?.readOnlyHint === true, "annotation: search-in-files readOnlyHint=true", JSON.stringify(ann("search-in-files")));
+    ok(ann("git-read-only")?.readOnlyHint === true && ann("git-read-only")?.destructiveHint !== true, "annotation: git-read-only readOnly, not destructive", JSON.stringify(ann("git-read-only")));
+    ok(ann("generate-uuid")?.readOnlyHint === true && ann("generate-uuid")?.destructiveHint !== true, "annotation: generate-uuid readOnly, not destructive", JSON.stringify(ann("generate-uuid")));
+    ok(ann("delete-file")?.destructiveHint === true && ann("delete-file")?.readOnlyHint === false, "annotation: delete-file destructive, not readOnly", JSON.stringify(ann("delete-file")));
+    ok(ann("write-file")?.destructiveHint === true && ann("write-file")?.idempotentHint === false, "annotation: write-file destructive + idempotentHint=false", JSON.stringify(ann("write-file")));
+    ok(ann("append-file")?.destructiveHint === true, "annotation: append-file destructive", JSON.stringify(ann("append-file")));
+    ok(ann("run-system-command")?.openWorldHint === true && ann("run-system-command")?.destructiveHint === true, "annotation: run-system-command destructive + openWorld", JSON.stringify(ann("run-system-command")));
+    // readOnly compute tools must NOT carry an openWorldHint (lean payload + honest)
+    ok(ann("get-offset-minutes-for-timezone")?.openWorldHint === undefined, "annotation: pure compute omits openWorldHint", JSON.stringify(ann("get-offset-minutes-for-timezone")));
+
     // 3. excluded from the default surface
     ok(!names.has("list-callbacks"), "callback subsystem excluded by default");
     ok(!names.has("to-capitalize"), "pure-string utility excluded");
@@ -178,6 +191,37 @@ async function main() {
     const nullOut = await client.callTool({ name: "url-to-query-string-object", arguments: { urlString: "not a url" } });
     ok(nullOut.isError !== true, "invalid URL does not error the call", textOf(nullOut));
     ok(nullOut.structuredContent?.result === null, "invalid URL returns null result (nullable schema)", textOf(nullOut));
+
+    // 4c. new stats/data tools now in the primary set, over the wire
+    const st = await client.callTool({ name: "statistics", arguments: { values: [1, 2, 3, 4, 5] } });
+    ok(st.structuredContent?.result?.mean === 3 && st.structuredContent?.result?.count === 5, "statistics mean/count over MCP", textOf(st));
+    const se = await client.callTool({ name: "shannon-entropy", arguments: { str: "ab" } });
+    ok(se.structuredContent?.result === 1, "shannon-entropy 'ab' = 1 bit over MCP", textOf(se));
+    const gb = await client.callTool({ name: "group-by", arguments: { items: [{ k: "a" }, { k: "b" }, { k: "a" }], key: "k" } });
+    ok((gb.structuredContent?.result?.a ?? []).length === 2, "group-by groups by field over MCP", textOf(gb));
+    const jn = await client.callTool({ name: "join", arguments: { left: [{ id: 1, x: "a" }], right: [{ id: 1, y: "z" }], on: "id" } });
+    ok(jn.structuredContent?.result?.[0]?.y === "z", "join merges on key over MCP", textOf(jn));
+    const cmp = await client.callTool({ name: "compact", arguments: { value: { a: 1, b: null, c: { d: null } } } });
+    ok(JSON.stringify(cmp.structuredContent?.result) === JSON.stringify({ a: 1, c: {} }), "compact prunes nulls over MCP", textOf(cmp));
+
+    // 4d. mission #7 date-arithmetic tools, now in the primary set, over the wire
+    const addSub = await client.callTool({ name: "add-subtract-date", arguments: { date: "2026-03-28T09:00:00", amount: 1, unit: "day", timeZone: "Europe/Dublin" } });
+    const asr = addSub.structuredContent?.result ?? {};
+    ok(asr.statusOk === true && asr.iso === "2026-03-29T08:00:00.000Z" && asr.local?.hours === 9,
+      "add-subtract-date preserves wall time across spring-forward over MCP", textOf(addSub));
+    const gap = await client.callTool({ name: "add-subtract-date", arguments: { date: "2026-03-28T01:30:00", amount: 1, unit: "day", timeZone: "Europe/Dublin" } });
+    ok(gap.structuredContent?.result?.timeOfDayExisted === false && gap.structuredContent?.result?.local?.hours === 2,
+      "add-subtract-date normalizes a DST-gap time forward over MCP", textOf(gap));
+    const bdays = await client.callTool({ name: "add-business-days", arguments: { date: "2026-12-24T09:00:00", days: 1, holidays: ["2026-12-25"], timeZone: "UTC" } });
+    ok(bdays.structuredContent?.result?.local?.day === 28 && bdays.structuredContent?.result?.local?.dayName === "Monday",
+      "add-business-days skips weekend+holiday over MCP", textOf(bdays));
+    const nr = await client.callTool({ name: "next-runs", arguments: { expression: "30 1 * * *", timeZone: "Europe/Dublin", count: 2, after: "2026-03-28T00:00:00Z" } });
+    const nrr = nr.structuredContent?.result ?? {};
+    ok(nrr.statusOk === true && nrr.runs?.length === 2 && nrr.runs[1].local?.day === 30,
+      "next-runs skips the spring-forward-gap label over MCP", textOf(nr));
+    const nrBad = await client.callTool({ name: "next-runs", arguments: { expression: "not cron", timeZone: "UTC", count: 1 } });
+    ok(nrBad.isError !== true && nrBad.structuredContent?.result?.statusOk === false && nrBad.structuredContent.result.runs.length === 0,
+      "next-runs returns statusOk:false (not isError) for a bad expression", textOf(nrBad));
 
     // 4b. new-capability calls over the wire
     try {
@@ -222,12 +266,20 @@ async function main() {
     const { tools } = await client.listTools();
     const names = new Set(tools.map((t) => t.name));
     console.log(`[tools/list] ${tools.length} tools registered (--toolset all)`);
-    ok(tools.length === 115, "all: 115 async tools registered", `got ${tools.length}`);
+    ok(tools.length === 143, "all: 143 async tools registered", `got ${tools.length}`);
     ok(names.has("register-callback") && names.has("clear-callback-registry"), "all: registry tools present");
     ok(names.has("to-capitalize") && names.has("mime-types"), "all: dropped-by-primary tools present");
     ok(names.has("spawn-on-child-process"), "all: demoted spawn-on-child-process still opt-in registrable");
     ok(names.has("fetch-url") && names.has("hash-string") && names.has("parse-csv") && names.has("base64-encode"), "all: new secondary tools present");
+    ok(names.has("parse-cron") && names.has("dates-between") && names.has("start-of-week") && names.has("end-of-month"), "all: mission #7 secondary date tools present");
     ok(!names.has("readdir-sync"), "all: isSync skips still apply");
+
+    // annotations only visible on opt-in tools (fetch-url + callback registry)
+    const annAll = (n) => tools.find((t) => t.name === n)?.annotations;
+    ok(annAll("fetch-url")?.openWorldHint === true && annAll("fetch-url")?.readOnlyHint === true, "annotation: fetch-url openWorld + readOnly", JSON.stringify(annAll("fetch-url")));
+    ok(annAll("register-callback")?.destructiveHint === true && annAll("register-callback")?.openWorldHint === true, "annotation: register-callback (arbitrary code) destructive + openWorld", JSON.stringify(annAll("register-callback")));
+    ok(annAll("clear-callback-registry")?.destructiveHint === true && annAll("clear-callback-registry")?.openWorldHint === undefined, "annotation: clear-callback-registry destructive, not openWorld", JSON.stringify(annAll("clear-callback-registry")));
+    ok(annAll("wait-for-condition")?.openWorldHint === true && annAll("wait-for-condition")?.destructiveHint === false, "annotation: wait-for-condition (runs code) openWorld, non-destructive", JSON.stringify(annAll("wait-for-condition")));
 
     const dto = await client.callTool({ name: "date-time-object", arguments: { date: "2026-05-05T12:00:00" } });
     const r = dto.structuredContent?.result ?? {};
@@ -241,6 +293,14 @@ async function main() {
     ok(b64.structuredContent?.result === "Hello", "all: base64-decode known vector", textOf(b64));
     const b64bad = await client.callTool({ name: "base64-decode", arguments: { str: "a!b" } });
     ok(b64bad.isError === true, "all: invalid base64 rejected as isError");
+
+    // new stats/data secondary tools — exercise the trickier output shapes
+    const agg = await client.callTool({ name: "aggregate", arguments: { items: [{ g: "x", v: 1 }, { g: "x", v: 3 }, { g: "y", v: 5 }], by: "g", metrics: [{ name: "sum", field: "v", op: "sum" }] } });
+    ok((agg.structuredContent?.result ?? []).find((r) => r.g === "x")?.sum === 4, "aggregate sum metric over MCP", textOf(agg));
+    const part = await client.callTool({ name: "partition", arguments: { items: [{ ok: true }, { ok: false }], predicate: "ok" } });
+    ok(Array.isArray(part.structuredContent?.result) && part.structuredContent.result[0].length === 1 && part.structuredContent.result[1].length === 1, "partition tuple output over MCP", textOf(part));
+    const bkt = await client.callTool({ name: "bucket-time-series", arguments: { items: [{ t: 0 }, { t: 10 }], time: "t", bucketMs: 86400000 } });
+    ok(bkt.structuredContent?.result?.buckets?.[0]?.count === 2, "bucket-time-series day bucket over MCP", textOf(bkt));
 
     const reg = await client.callTool({ name: "register-callback", arguments: { id: "smoke-condition", fnCode: "async () => true" } });
     ok(reg.structuredContent?.result?.registered === true, "all: register-callback registered", textOf(reg));

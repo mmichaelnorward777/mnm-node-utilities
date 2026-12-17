@@ -37,8 +37,9 @@ jobs:
         shell: bash
         run: |
           set -e
-          for s in date file-system string-utils url-utils general-utils json-utils \
-                   node-utils objects-array-utils hash-utils git-utils network-utils; do
+          for s in date cron-utils file-system string-utils url-utils general-utils json-utils \
+                   node-utils objects-array-utils hash-utils git-utils network-utils \
+                   stats-utils data-utils; do
             echo "=== test-$s ==="
             npm run "test-$s"
           done

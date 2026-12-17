@@ -4,11 +4,11 @@ This module provides a set of tools for use with the Model Context Protocol (MCP
 
 ## Overview
 
-The MCP Tools module exposes **121 unique utility functions** organized into categories (2026-12-16: hash, gated network fetch, read-only git, and fs search/glob/append added; `create-json-file-object` dropped — non-serializable over MCP):
+The MCP Tools module exposes **149 unique utility functions** organized into categories (2026-12-16: hash, gated network fetch, read-only git, and fs search/glob/append added; `create-json-file-object` dropped — non-serializable over MCP. 2026-12-17: **stats-utils** (statistics/percentile/linear-regression/moving-average/shannon-entropy/histogram-bins/bucket-time-series) and **data-utils** (group-by/count-by/aggregate/join/unique-by/partition/chunk/flatten/pick/omit/rename-keys/compact) added — full argument-level detail in [`docs/stats-utils.md`](stats-utils.md) and [`docs/data-utils.md`](data-utils.md). 2026-12-18: **date arithmetic & cron** added — add-subtract-date/dates-between/add-business-days/start-of-week/end-of-week/start-of-month/end-of-month/parse-cron/next-runs, detail in [`docs/date-utils.md`](date-utils.md)):
 
 | Category | Count | Description |
 |----------|-------|-------------|
-| Date Utils | 27 | Date/time formatting, parsing, timezone conversion, and date range operations |
+| Date Utils | 36 | Date/time formatting, parsing, timezone conversion, date ranges, TZ/DST-safe arithmetic, and cron |
 | File System Utils | 47 | File/directory operations with permission-based access control, incl. `append-file`, regex `search-in-files`, and glob `find-files-by-pattern` |
 | General Utils | 10 | Common programming utilities (UUID generation — crypto-random `rfc4122` by default —, array processing, debouncing, etc.) |
 | JSON Utils | 1 | `parse-validated-json` (the `createJsonFileObject` factory stays library-only — methods don't cross the MCP wire) |
@@ -19,6 +19,8 @@ The MCP Tools module exposes **121 unique utility functions** organized into cat
 | Hash Utils | 2 | `hash-string` / `hash-file` (allowlisted algorithms, streaming) |
 | Network Utils | 1 | `fetch-url` — fail-closed host allowlist + SSRF controls (opt-in only) |
 | Git Utils | 1 | `git-read-only` — allowlisted read-only subcommands, shell-free |
+| Stats Utils | 7 | Zero-dep descriptive statistics + `shannon-entropy` (see [`docs/stats-utils.md`](stats-utils.md)) |
+| Data Utils | 12 | Bulk shaping: group-by/aggregate/join/compact et al. (see [`docs/data-utils.md`](data-utils.md)) |
 
 ## Using MCP Tools
 
@@ -50,7 +52,7 @@ node server.js --allowed-paths '[{"path":"F:/data/workspace","permissions":"rwd"
 Configuration (`--allowed-paths` inline JSON, `--config <file>`, or the
 `MNM_ALLOWED_PATHS` / `MNM_CONFIG` env vars), the toolset selector
 (`--toolset primary|all|<json-file>` / `MNM_TOOLSET`, default `primary` — a
-curated 37-tool agent set; `all` exposes the full 115-tool catalog), the isSync
+curated 46-tool agent set; `all` exposes the full 143-tool catalog), the isSync
 registration contract, and the **fail-closed boot** rule (the server refuses to
 start without explicit path grants unless `--allow-auto-paths` /
 `MNM_ALLOW_AUTO_PATHS=1` is passed — the auto-safe-paths fallback grants FULL
@@ -63,6 +65,12 @@ tool-by-tool usage guide organized by what actually gets registered is in
 (with the honest guardrail-vs-boundary framing) in
 [`mcp/DEPLOYMENT.md`](../mcp/DEPLOYMENT.md). The server caps tool-input size
 (`maxToolInputElements: 1000`) and shuts down gracefully on SIGINT/SIGTERM.
+Every registered tool also publishes standard MCP `annotations`
+(`readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint`) so clients
+can auto-allow read-only tools and prompt on mutating/code-executing ones; the
+classification is centralized in
+[`mcp/tools/tool-annotations.js`](../mcp/tools/tool-annotations.js) and a
+descriptor may override it via `metadata.annotations`.
 
 The full descriptor catalog lives at
 [`mcp/tools/secondary-all-tools.js`](../mcp/tools/secondary-all-tools.js)
@@ -331,6 +339,108 @@ Similar to getDateRangeObjects with ISO zero-offset strings (+00:00).
   - `endDate` (`string`): End of range
   - `timeZone` (`string`): Target timezone for offset calculation
 - **Returns:** `Array` - Objects with `ztzStartDate` and `ztzEndDate`
+
+**Date arithmetic & cron (mission #7, 2026-12-18)** — DST-correct math; full
+contracts (wall-clock units vs absolute units, gap normalization, earlier-side
+ambiguity, bare-string-as-wall-time) in [`docs/date-utils.md`](date-utils.md).
+
+### 28. `addSubtractDate`
+
+Calendar-correct arithmetic in an IANA zone. day/week/month/quarter/year
+preserve wall-clock time of day across DST; month math clamps day-of-month
+(Jan-31 + 1 month → Feb-28/29); hour-and-below add real elapsed time.
+
+- **Tool Name:** `add-subtract-date` **(primary)**
+- **Arguments:**
+  - `date` (`string|number`, optional): Start (default now). Bare ISO string = wall time in `timeZone`; offset/Z strings and epoch numbers are exact instants
+  - `amount` (`integer`): Signed amount; negative subtracts
+  - `unit` (`enum`): millisecond|second|minute|hour|day|week|month|quarter|year
+  - `timeZone` (`string`, optional): IANA zone (default: server host zone)
+- **Returns:** `Object` - `{ statusOk, iso, epochMs, timeZone, local{…}, timeOfDayExisted }`; `statusOk:false` + `message` on bad input
+
+### 29. `datesBetween`
+
+Signed count of full units between two dates; calendar units measure wall-date
+distance, absolute units real elapsed time (09:00→09:00 across spring-forward
+= 1 day but 23 hours).
+
+- **Tool Name:** `dates-between`
+- **Arguments:**
+  - `from` (`string|number`), `to` (`string|number`): Bounds (bare ISO = wall time in zone)
+  - `unit` (`enum`, default `day`), `timeZone` (`string`, optional)
+- **Returns:** `Object` - `{ statusOk, unit, value }` (negative when `to` precedes `from`)
+
+### 30. `addBusinessDays`
+
+Signed business-day shift (Mon–Fri), skipping optional holidays and keeping
+time of day. The start day itself never counts.
+
+- **Tool Name:** `add-business-days` **(primary)**
+- **Arguments:**
+  - `date` (`string|number`, optional): Start (default now)
+  - `days` (`integer`): Signed business-day count
+  - `holidays` (`Array<string>`, optional): ISO dates (`YYYY-MM-DD` = local date in zone) to skip
+  - `timeZone` (`string`, optional)
+- **Returns:** `Object` - same envelope as `add-subtract-date`
+
+### 31. `startOfWeek`
+
+First instant (00:00:00.000 wall) of the week containing the date.
+
+- **Tool Name:** `start-of-week`
+- **Arguments:**
+  - `date` (`string|number`, optional), `timeZone` (`string`, optional)
+  - `weekStartsOn` (`integer 0–6`, default 0): First day of week (0 = Sunday)
+- **Returns:** `Object` - date envelope, `local` at the week boundary
+
+### 32. `endOfWeek`
+
+Last instant (23:59:59.999 wall) of the week containing the date.
+
+- **Tool Name:** `end-of-week`
+- **Arguments:** same as `start-of-week`
+- **Returns:** `Object` - date envelope at the week's last moment
+
+### 33. `startOfMonth`
+
+First instant (1st, 00:00:00.000 wall) of the month containing the date.
+
+- **Tool Name:** `start-of-month`
+- **Arguments:**
+  - `date` (`string|number`, optional), `timeZone` (`string`, optional)
+- **Returns:** `Object` - date envelope at the month's start
+
+### 34. `endOfMonth`
+
+Last instant (last day, 23:59:59.999 wall) of the month — leap-safe.
+
+- **Tool Name:** `end-of-month`
+- **Arguments:**
+  - `date` (`string|number`, optional), `timeZone` (`string`, optional)
+- **Returns:** `Object` - date envelope at the month's end
+
+### 35. `parseCron`
+
+Parse a Vixie 5-field cron expression: `*`, numbers, `a-b` ranges (no wrap),
+lists, `*/n` and `a-b/n` steps, `JAN–DEC`/`SUN–SAT` names, dayOfWeek `7` =
+Sunday (`5-7` → Fri/Sat/Sun).
+
+- **Tool Name:** `parse-cron`
+- **Arguments:**
+  - `expression` (`string`): e.g. `"*/15 9-17 * * 1-5"`
+- **Returns:** `Object` - `{ statusOk, expression, minute[], hour[], dayOfMonth[], month[], dayOfWeek[], domRestricted, dowRestricted }` (Vixie OR-semantics when both day fields restricted)
+
+### 36. `nextRuns`
+
+Up to 1000 upcoming fire times of a cron expression in an IANA zone —
+DST-correct: labels inside a spring-forward gap never fire; a repeated
+fall-back label fires once at the earlier instant.
+
+- **Tool Name:** `next-runs` **(primary)**
+- **Arguments:**
+  - `expression` (`string`), `timeZone` (`string`, optional — default host zone)
+  - `count` (`integer 1–1000`, default 5), `after` (`string|number`, default now)
+- **Returns:** `Object` - `{ statusOk, expression, timeZone, runs[{ iso, epochMs, local }] }`; impossible expressions return zero runs with a `message`
 
 ---
 

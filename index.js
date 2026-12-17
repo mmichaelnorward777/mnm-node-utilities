@@ -11,6 +11,8 @@ import getUrlUtils from './url-utils.js';
 import getHashUtils from './hash-utils.js';
 import getNetworkUtils from './network-utils.js';
 import getGitUtils from './git-utils.js';
+import getStatsUtils from './stats-utils.js';
+import getDataUtils from './data-utils.js';
 // The MCP tool-descriptor layer now lives with the MCP server (moved out of the
 // repo root on 2026-12-14); re-exported here so the documented host contract
 // `import { getMcpTools } from 'mnm-node-utilities'` keeps working.
@@ -51,9 +53,10 @@ export default function getUtilities(config)  {
     const hashUtils = getHashUtils({ checkDirPathPermissions });
     const networkUtils = getNetworkUtils({ networkAllowedHosts });
     const gitUtils = getGitUtils({ checkDirPathPermissions });
+    const statsUtils = getStatsUtils();
+    const dataUtils = getDataUtils();
 
 
-    
 
     return {
         ...fileSystemUtils,
@@ -67,6 +70,8 @@ export default function getUtilities(config)  {
         ...hashUtils,
         ...networkUtils,
         ...gitUtils,
+        ...statsUtils,
+        ...dataUtils,
     }
 
 }
