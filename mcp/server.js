@@ -8,7 +8,7 @@
  * this file is only transport + selection/registration + configuration.
  *
  * Tool selection — which descriptors the server registers (highest priority first):
- *   --toolset <name|path>      "primary" (default: curated 33-tool set),
+ *   --toolset <name|path>      "primary" (default: curated agent tool set),
  *                              "all" (full catalog minus isSync host-contract skips),
  *                              or a path to a JSON file listing urlNames
  *                              (bare array or { "tools": [...] })
@@ -16,12 +16,21 @@
  *
  * Configuration — sets the library's userAllowedPaths (highest priority first):
  *   --allowed-paths <json>     Inline JSON array of { path, permissions } (or plain path strings)
- *   --config <path>            JSON file: bare array, or { "userAllowedPaths": [...] }
+ *   --config <path>            JSON file: bare array, or { "userAllowedPaths": [...],
+ *                              "networkAllowedHosts": [...] }
  *   MNM_ALLOWED_PATHS=<json>   Same inline JSON as --allowed-paths
  *   MNM_CONFIG=<path>          Same file format as --config
- *   (none)                     Falls back to the library's auto-detected safe writable
- *                              paths, which are granted FULL "rwdx" permissions — see
- *                              mcp/README.md for the security warning.
+ *   --allow-auto-paths         Opt in to the auto-detected safe writable paths when
+ *                              NO allowed paths are configured (otherwise the server
+ *                              FAILS BOOT — those paths are granted FULL "rwdx").
+ *
+ * Network gating for the fetch-url tool (same philosophy as path grants;
+ * fetch-url is denied for every host unless allowlisted):
+ *   --allowed-hosts <json>     Inline JSON array of host entries, e.g.
+ *                              '["api.example.com","*.files.example.org"]'
+ *   --config file              "networkAllowedHosts" key (see above)
+ *   MNM_ALLOWED_HOSTS=<json>   Same inline JSON as --allowed-hosts
+ *   (none)                     fetch-url denies all hosts (fail-closed)
  *
  * NOTE: stdout is reserved for JSON-RPC; every log line here goes to stderr.
  */
@@ -53,6 +62,7 @@ const HELP = `mnm-node-utilities MCP server (stdio)
 
 Usage:
   node server.js [--allowed-paths <json>] [--config <path>] [--toolset <name|path>]
+                 [--allowed-hosts <json>] [--allow-auto-paths]
 
 Options:
   --allowed-paths <json>   Inline JSON array of allowed path entries, e.g.
@@ -60,24 +70,36 @@ Options:
                            (permissions letters: r ead, w rite, d elete, x =execute;
                            a plain string entry is treated as read-only by the library)
   --config <path>          JSON config file with the same entries, either a bare array
-                           or an object: { "userAllowedPaths": [...] }
+                           or an object: { "userAllowedPaths": [...],
+                           "networkAllowedHosts": [...] }
                            Parsed as data only — the file is never executed.
-  --toolset <name|path>    Tool registration set: "primary" (DEFAULT — curated 33-tool
-                           set for agents), "all" (entire catalog, 105 async tools,
-                           includes the callback/registry tools), or a path to a JSON
-                           file of urlNames (bare array or { "tools": [...] }).
+  --toolset <name|path>    Tool registration set: "primary" (DEFAULT — curated set
+                           for agents), "all" (entire catalog, includes the
+                           callback/registry tools), or a path to a JSON file of
+                           urlNames (bare array or { "tools": [...] }).
+  --allowed-hosts <json>   Inline JSON array of hosts for the fetch-url tool, e.g.
+                           '["api.example.com","*.cdn.example.org","localhost"]'
+                           Entry forms: exact host, "*.suffix" wildcard subdomains,
+                           "host:port" pinned port, IP literal. fetch-url DENIES
+                           everything unless the host matches (fail-closed).
+  --allow-auto-paths       Deliberately enable the auto-detected safe writable paths
+                           (granted FULL rwdx) when no allowed paths are configured.
+                           Without this flag the server refuses to boot with no
+                           explicit path grants.
   -h, --help               Show this help
 
 Environment:
   MNM_ALLOWED_PATHS        Same JSON as --allowed-paths
   MNM_CONFIG               Same file path as --config
   MNM_TOOLSET              Same value as --toolset
+  MNM_ALLOWED_HOSTS        Same JSON as --allowed-hosts
+  MNM_ALLOW_AUTO_PATHS     Set to "1"/"true" to enable the auto-paths fallback
 
 Precedence: --allowed-paths > --config > MNM_ALLOWED_PATHS > MNM_CONFIG;
+--allowed-hosts > --config (networkAllowedHosts) > MNM_ALLOWED_HOSTS;
 --toolset > MNM_TOOLSET (default: "primary").
-When no allowed paths are provided, the library auto-detects safe writable
-locations (home, app data, secondary drives/volumes) and grants them FULL rwdx
-access. Prefer explicit allowed paths in production — see mcp/README.md.`;
+With no allowed paths and no --allow-auto-paths the server exits 1 — the
+auto-detected fallback grants FULL rwdx and must be an operator decision.`;
 
 function validateAllowedPaths(source, parsed) {
   const validEntries =
@@ -106,10 +128,28 @@ function parseAllowedPaths(source, raw) {
   return validateAllowedPaths(source, parsed);
 }
 
+function validateHosts(source, parsed) {
+  if (!Array.isArray(parsed) || !parsed.every((entry) => typeof entry === "string" && entry.trim() !== "")) {
+    fail(`${source} must be a JSON array of host strings, e.g. '["api.example.com","*.cdn.example.org"]'`);
+  }
+  return parsed;
+}
+
+function parseAllowedHosts(source, raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    fail(`Invalid JSON in ${source}: ${err.message}`);
+  }
+  return validateHosts(source, parsed);
+}
+
 /**
- * userAllowedPaths from a JSON config file — a bare array or
- * { "userAllowedPaths": [...] }. Read with fs and JSON.parsed as DATA only;
- * the file is never required/imported/executed.
+ * userAllowedPaths (+ optional networkAllowedHosts) from a JSON config file —
+ * a bare array or { "userAllowedPaths": [...], "networkAllowedHosts": [...] }.
+ * Read with fs and JSON.parsed as DATA only; the file is never
+ * required/imported/executed.
  */
 function loadAllowedPathsFile(source, filePath) {
   let raw;
@@ -135,11 +175,24 @@ function loadAllowedPathsFile(source, filePath) {
         'or an object with a "userAllowedPaths" array'
     );
   }
-  return validateAllowedPaths(`"userAllowedPaths" in config file "${filePath}"`, entries);
+  validateAllowedPaths(`"userAllowedPaths" in config file "${filePath}"`, entries);
+
+  let hosts = null;
+  if (parsed && typeof parsed === "object" && parsed.networkAllowedHosts !== undefined) {
+    validateHosts(`"networkAllowedHosts" in config file "${filePath}"`, parsed.networkAllowedHosts);
+    hosts = parsed.networkAllowedHosts;
+  }
+  return { userAllowedPaths: entries, networkAllowedHosts: hosts };
 }
 
 function parseCliArgs(argv) {
-  const parsed = { allowedJson: undefined, configPath: undefined, toolsetValue: undefined };
+  const parsed = {
+    allowedJson: undefined,
+    configPath: undefined,
+    toolsetValue: undefined,
+    allowedHostsJson: undefined,
+    allowAutoPaths: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") {
@@ -165,6 +218,14 @@ function parseCliArgs(argv) {
       if (parsed.toolsetValue === undefined) fail('--toolset requires "primary", "all", or a path to a JSON file of urlNames');
     } else if (arg.startsWith("--toolset=")) {
       parsed.toolsetValue = arg.slice("--toolset=".length);
+    } else if (arg === "--allowed-hosts") {
+      parsed.allowedHostsJson = argv[i + 1];
+      i += 1;
+      if (parsed.allowedHostsJson === undefined) fail("--allowed-hosts requires a JSON array of host strings");
+    } else if (arg.startsWith("--allowed-hosts=")) {
+      parsed.allowedHostsJson = arg.slice("--allowed-hosts=".length);
+    } else if (arg === "--allow-auto-paths") {
+      parsed.allowAutoPaths = true;
     } else {
       fail(`Unknown argument "${arg}" (see --help)`);
     }
@@ -172,29 +233,65 @@ function parseCliArgs(argv) {
   return parsed;
 }
 
-function resolveAllowedPaths(cli) {
-  // Precedence: explicit inline beats explicit file; both beat their env twins.
+/**
+ * Resolve both gated channels at once. Precedence paths:
+ *   paths: --allowed-paths > --config > MNM_ALLOWED_PATHS > MNM_CONFIG >
+ *          (auto-safe-paths ONLY with --allow-auto-paths / MNM_ALLOW_AUTO_PATHS —
+ *          otherwise FAIL BOOT: the fallback grants full rwdx, an explicit
+ *          operator decision, not a silent default)
+ *   hosts: --allowed-hosts > --config.networkAllowedHosts > MNM_ALLOWED_HOSTS >
+ *          none (fetch-url denies everything — fail-closed)
+ */
+function resolveConfiguration(cli) {
+  let userAllowedPaths = undefined;
+  let networkAllowedHosts = undefined;
+
   if (cli.allowedJson !== undefined) {
     log("userAllowedPaths: inline JSON from --allowed-paths");
-    return parseAllowedPaths("--allowed-paths", cli.allowedJson);
-  }
-  if (cli.configPath !== undefined) {
+    userAllowedPaths = parseAllowedPaths("--allowed-paths", cli.allowedJson);
+  } else if (cli.configPath !== undefined) {
     log(`userAllowedPaths: config file from --config (${cli.configPath})`);
-    return loadAllowedPathsFile("--config", cli.configPath);
-  }
-  if (process.env.MNM_ALLOWED_PATHS) {
+    const fromFile = loadAllowedPathsFile("--config", cli.configPath);
+    userAllowedPaths = fromFile.userAllowedPaths;
+    networkAllowedHosts = fromFile.networkAllowedHosts ?? undefined;
+  } else if (process.env.MNM_ALLOWED_PATHS) {
     log("userAllowedPaths: inline JSON from MNM_ALLOWED_PATHS");
-    return parseAllowedPaths("MNM_ALLOWED_PATHS", process.env.MNM_ALLOWED_PATHS);
-  }
-  if (process.env.MNM_CONFIG) {
+    userAllowedPaths = parseAllowedPaths("MNM_ALLOWED_PATHS", process.env.MNM_ALLOWED_PATHS);
+  } else if (process.env.MNM_CONFIG) {
     log(`userAllowedPaths: config file from MNM_CONFIG (${process.env.MNM_CONFIG})`);
-    return loadAllowedPathsFile("MNM_CONFIG", process.env.MNM_CONFIG);
+    const fromFile = loadAllowedPathsFile("MNM_CONFIG", process.env.MNM_CONFIG);
+    userAllowedPaths = fromFile.userAllowedPaths;
+    networkAllowedHosts = fromFile.networkAllowedHosts ?? undefined;
   }
 
-  log("WARNING: no allowed paths configured (--allowed-paths / --config / MNM_ALLOWED_PATHS / MNM_CONFIG).");
-  log("WARNING: falling back to the library's auto-detected safe writable paths,");
-  log('WARNING: which are granted FULL "rwdx" permissions. See mcp/README.md before trusting this mode.');
-  return undefined;
+  if (userAllowedPaths === undefined) {
+    const autoEnv = ["1", "true", "yes"].includes((process.env.MNM_ALLOW_AUTO_PATHS || "").toLowerCase());
+    if (cli.allowAutoPaths || autoEnv) {
+      log("WARNING: no allowed paths configured; --allow-auto-paths/MNM_ALLOW_AUTO_PATHS given.");
+      log("WARNING: falling back to the library's auto-detected safe writable paths,");
+      log('WARNING: which are granted FULL "rwdx" permissions. See mcp/README.md before trusting this mode.');
+    } else {
+      fail(
+        "Refusing to boot without explicit path grants. Pass --allowed-paths / --config / " +
+        "MNM_ALLOWED_PATHS / MNM_CONFIG, or deliberately opt in to the auto-detected " +
+        "safe paths (granted FULL rwdx) with --allow-auto-paths / MNM_ALLOW_AUTO_PATHS=1."
+      );
+    }
+  }
+
+  if (cli.allowedHostsJson !== undefined) {
+    log("networkAllowedHosts: inline JSON from --allowed-hosts");
+    networkAllowedHosts = parseAllowedHosts("--allowed-hosts", cli.allowedHostsJson);
+  } else if (networkAllowedHosts === undefined && process.env.MNM_ALLOWED_HOSTS) {
+    log("networkAllowedHosts: inline JSON from MNM_ALLOWED_HOSTS");
+    networkAllowedHosts = parseAllowedHosts("MNM_ALLOWED_HOSTS", process.env.MNM_ALLOWED_HOSTS);
+  }
+
+  if (networkAllowedHosts === undefined) {
+    log("NOTE: no network hosts configured (--allowed-hosts / config networkAllowedHosts / MNM_ALLOWED_HOSTS); fetch-url will DENY every request.");
+  }
+
+  return { userAllowedPaths, networkAllowedHosts };
 }
 
 /**
@@ -353,28 +450,58 @@ function registerTools(server, tools) {
   return { registered, groups };
 }
 
+// Hard ceiling on the size of tools/call argument structures (SDK-side guard
+// against pathologically large inputs before any handler runs).
+const MAX_TOOL_INPUT_ELEMENTS = 1000;
+
 async function main() {
   const cli = parseCliArgs(process.argv.slice(2));
-  const userAllowedPaths = resolveAllowedPaths(cli);
+  const { userAllowedPaths, networkAllowedHosts } = resolveConfiguration(cli);
   const toolSet = resolveToolSet(cli);
 
   // The library is the source of truth — build utils/tools/registry exactly as
   // the host contract in docs/mcp.md prescribes, injecting this folder's zod.
-  const utils = getUtilities({ userAllowedPaths });
+  const utils = getUtilities({ userAllowedPaths, networkAllowedHosts });
   const tools = getMcpTools(z, utils);
   initializeCallbackRegistry(utils, tools, z);
 
   const totalDescriptors = Object.keys(tools).length;
   const selected = applyToolSet(tools, toolSet);
 
-  const server = new McpServer({ name: SERVER_NAME, version: mcpVersion });
+  const server = new McpServer(
+    { name: SERVER_NAME, version: mcpVersion },
+    { maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS }
+  );
   const { registered, groups } = registerTools(server, selected);
 
   await server.connect(new StdioServerTransport());
 
   log(`ready (stdio) — mcp ${mcpVersion} / library ${libraryVersion}`);
-  log(`toolset ${toolSet.label}: selected ${Object.keys(selected).length} of ${totalDescriptors} catalog descriptors; registered ${registered}${totalDescriptors - registered ? ` (${totalDescriptors - registered} not registered: toolset-deselected entries plus the 11 isSync variants the host contract always skips)` : ""}`);
+  log(`toolset ${toolSet.label}: selected ${Object.keys(selected).length} of ${totalDescriptors} catalog descriptors; registered ${registered}${totalDescriptors - registered ? ` (${totalDescriptors - registered} not registered: toolset-deselected entries plus the isSync variants the host contract always skips)` : ""}`);
   log("groups:", [...groups.entries()].map(([name, count]) => `${name}=${count}`).join(", "));
+
+  // Graceful shutdown: on SIGINT/SIGTERM close the transport/server, exit 0.
+  // A second signal exits immediately (stuck transport must not hang a supervisor).
+  let closing = false;
+  const shutdown = async (signal) => {
+    if (closing) {
+      log(`${signal} received again — exiting immediately.`);
+      process.exit(0);
+    }
+    closing = true;
+    log(`${signal} received — shutting down.`);
+    // Safety net: never hang a supervisor waiting on close().
+    const killTimer = setTimeout(() => process.exit(0), 5000);
+    killTimer.unref?.();
+    try {
+      await server.close();
+    } catch (err) {
+      log("close() error:", err.message);
+    }
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }
 
 main().catch((error) => {

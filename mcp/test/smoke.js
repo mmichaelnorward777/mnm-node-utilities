@@ -3,24 +3,33 @@
  *
  * Spawns `mcp/server.js` over stdio using the SDK client (equivalent to running
  * an MCP client such as the Inspector) and verifies:
- *   1. DEFAULT toolset is the curated primary set (33 urlNames, exact match)
+ *   1. DEFAULT toolset is the curated primary set (exact match) — including the
+ *      2026-12-16 swaps (spawn-on-child-process demoted; search/append/glob/
+ *      hash-file/git-read-only promoted; fetch-url opt-in only)
  *   2. tools/list metadata (outputSchema publication, _meta.group, isSync skips)
- *   3. primary-set tool calls: get-offset-minutes-for-timezone structured content,
- *      check-dir-path-permissions true/false, url-to-query-string-object
- *      object/null shapes, permission-denied read-file
- *   4. --toolset all: 105 registered, callback registry lifecycle
- *      (register → list → get-status → clear), date-time-object structured content
+ *   3. primary-set tool calls incl. append/search-truncation/hash known vector/
+ *      git read-only allow+block, permission-denied read-file
+ *   4. --toolset all: 115 registered, callback registry lifecycle
+ *      (register → list → get-status → clear), date-time-object content, base64
  *   5. MNM_TOOLSET env var
  *   6. custom toolset JSON file (bare array of urlNames)
- *   7. configuration channels: --allowed-paths, --config (object form),
- *      MNM_CONFIG (bare-array form), plus file failure modes (missing / non-array)
- *   8. toolset failure modes: unknown value / unknown urlName → exit 1
+ *   7. configuration channels: --allowed-paths, --config (object form +
+ *      networkAllowedHosts key), MNM_CONFIG (bare-array form), file failure modes
+ *   8. boot fails closed without path grants unless --allow-auto-paths
+ *   9. maxToolInputElements guard (oversized tools/call args → InvalidParams,
+ *      server survives)
+ *  10. toolset failure modes: unknown value / unknown urlName → exit 1
+ *  11. fetch-url host gating over the wire (loopback allow/deny/redirect-escape)
+ *  12. graceful shutdown on SIGINT (POSIX only — Windows cannot deliver it)
  *
  * Run:  npm test   (from the mcp/ folder)
  */
 
 import process from "node:process";
-import { spawnSync } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import http from "node:http";
+import { spawnSync, spawn } from "node:child_process";
 import { writeFileSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -32,8 +41,10 @@ const posix = (p) => p.replace(/\\/g, "/");
 
 // A directory that exists in the repo and is safe to grant rwd on.
 const SAMPLE_DIR = posix(fileURLToPath(new URL("../../test/sample-directory/", import.meta.url)));
-// A file OUTSIDE the allowed directory, used for the permission-denied case.
-const OUTSIDE_FILE = posix(fileURLToPath(new URL("../../package.json", import.meta.url)));
+// The repo root, granted READ-ONLY for the git-read-only tool checks.
+const REPO_ROOT = posix(fileURLToPath(new URL("../..", import.meta.url)));
+// A file OUTSIDE every granted path, used for the permission-denied case.
+const OUTSIDE_FILE = posix(path.join(os.tmpdir(), `mnm-mcp-smoke-outside-${process.pid}.txt`));
 
 let passed = 0;
 let failed = 0;
@@ -57,6 +68,17 @@ function spawnServer({ args = [], env = {} } = {}) {
   });
 }
 
+// Env copy with the config channels REMOVED (spawnSync boot-failure checks).
+function cleanSpawnEnv() {
+  const env = { ...process.env };
+  delete env.MNM_ALLOWED_PATHS;
+  delete env.MNM_CONFIG;
+  delete env.MNM_TOOLSET;
+  delete env.MNM_ALLOWED_HOSTS;
+  delete env.MNM_ALLOW_AUTO_PATHS;
+  return env;
+}
+
 async function withServer(options, fn) {
   const transport = spawnServer(options);
   const client = new Client({ name: "smoke-client", version: "1.0.0" });
@@ -72,13 +94,33 @@ const textOf = (result) =>
   (result?.content ?? []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
 
 async function main() {
-  const allowedPathsJson = JSON.stringify([{ path: SAMPLE_DIR, permissions: "rwd" }]);
+  const allowedPathsJson = JSON.stringify([
+    { path: SAMPLE_DIR, permissions: "rwd" },
+    { path: REPO_ROOT, permissions: "r" } // for the git-read-only checks
+  ]);
   const sampleNoSlash = SAMPLE_DIR.replace(/\/+$/, "");
   const configuresSampleDir = (list) =>
     list.some((p) => posix(p.path).replace(/\/+$/, "") === sampleNoSlash && p.read === true && p.write === true && p.delete === true);
 
   console.log(`sample dir (allowed rwd): ${SAMPLE_DIR}`);
+  console.log(`repo root (allowed r):    ${REPO_ROOT}`);
   console.log(`outside file (denied):    ${OUTSIDE_FILE}\n`);
+
+  // Scratch files created under SAMPLE_DIR for the append/search/hash checks.
+  const scratch = {
+    append: posix(`${SAMPLE_DIR}smoke-append-${process.pid}.txt`),
+    search: posix(`${SAMPLE_DIR}smoke-search-${process.pid}.txt`),
+    hash: posix(`${SAMPLE_DIR}smoke-hash-${process.pid}.txt`),
+  };
+  const writeScratch = () => {
+    writeFileSync(scratch.hash, "abc");
+    writeFileSync(scratch.search, Array.from({ length: 10 }, (_, i) => `needle line ${i}`).join("\n"));
+  };
+  const cleanScratch = () => {
+    for (const f of Object.values(scratch)) {
+      try { unlinkSync(f); } catch { /* already gone */ }
+    }
+  };
 
   // ---- Primary run: config via env, DEFAULT toolset ------------------------
   await withServer({ env: { MNM_ALLOWED_PATHS: allowedPathsJson } }, async (client) => {
@@ -103,6 +145,14 @@ async function main() {
     ok(!names.has("list-callbacks"), "callback subsystem excluded by default");
     ok(!names.has("to-capitalize"), "pure-string utility excluded");
     ok(!names.has("date-time-object"), "redundant date formatter excluded");
+    ok(!names.has("spawn-on-child-process"), "spawn-on-child-process demoted to opt-in (2026-12-16)");
+    ok(!names.has("fetch-url"), "fetch-url is opt-in only (operators enable it with hosts granted)");
+    ok(!names.has("hash-string"), "hash-string lives in the secondary set");
+
+    // 3b. 2026-12-16 promotions present
+    for (const name of ["search-in-files", "find-files-by-pattern", "append-file", "hash-file", "git-read-only"]) {
+      ok(names.has(name), `primary set includes ${name}`);
+    }
 
     // 4. primary-set calls
     const tz = await client.callTool({ name: "get-offset-minutes-for-timezone", arguments: { timeZone: "UTC" } });
@@ -128,6 +178,42 @@ async function main() {
     const nullOut = await client.callTool({ name: "url-to-query-string-object", arguments: { urlString: "not a url" } });
     ok(nullOut.isError !== true, "invalid URL does not error the call", textOf(nullOut));
     ok(nullOut.structuredContent?.result === null, "invalid URL returns null result (nullable schema)", textOf(nullOut));
+
+    // 4b. new-capability calls over the wire
+    try {
+      writeScratch();
+
+      await client.callTool({ name: "write-file", arguments: { path: scratch.append, content: "line1\n" } });
+      const app = await client.callTool({ name: "append-file", arguments: { path: scratch.append, content: "line2\n" } });
+      ok(app.structuredContent?.result?.status === "success", "append-file succeeds", textOf(app));
+      const back = await client.callTool({ name: "read-file", arguments: { path: scratch.append } });
+      ok(back.structuredContent?.result?.data === "line1\nline2\n", "append-file round-trip content", textOf(back));
+
+      const search = await client.callTool({
+        name: "search-in-files",
+        arguments: { path: SAMPLE_DIR, pattern: "needle", filePattern: `smoke-search-${process.pid}.txt`, maxMatches: 4 }
+      });
+      const sr = search.structuredContent?.result ?? {};
+      ok((sr.matches ?? []).length === 4 && sr.truncated === true, "search-in-files honors maxMatches + truncated flag", JSON.stringify(sr).slice(0, 200));
+
+      const hashed = await client.callTool({ name: "hash-file", arguments: { path: scratch.hash } });
+      ok(hashed.structuredContent?.result === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "hash-file known sha256 vector (\"abc\")", textOf(hashed));
+
+      const globbed = await client.callTool({
+        name: "find-files-by-pattern",
+        arguments: { root: SAMPLE_DIR, pattern: `smoke-*-${process.pid}.txt` }
+      });
+      const gm = globbed.structuredContent?.result?.matches ?? [];
+      ok(gm.length === 3 && gm.every((m) => m.startsWith("smoke-")), "find-files-by-pattern lists the scratch trio", JSON.stringify(gm));
+
+      const gitStatus = await client.callTool({ name: "git-read-only", arguments: { cwd: REPO_ROOT, subcommand: "status", args: ["--porcelain"] } });
+      ok(gitStatus.structuredContent?.result?.statusOk === true, "git-read-only status allowed in repo", textOf(gitStatus).slice(0, 150));
+      const gitCommit = await client.callTool({ name: "git-read-only", arguments: { cwd: REPO_ROOT, subcommand: "commit", args: ["-m", "nope"] } });
+      ok(gitCommit.isError === true, "git-read-only rejects write subcommands at the schema (z.enum) level", textOf(gitCommit).slice(0, 150));
+    } finally {
+      cleanScratch();
+    }
   });
 
   // ---- --toolset all: full catalog + callback registry lifecycle -----------
@@ -136,9 +222,11 @@ async function main() {
     const { tools } = await client.listTools();
     const names = new Set(tools.map((t) => t.name));
     console.log(`[tools/list] ${tools.length} tools registered (--toolset all)`);
-    ok(tools.length === 105, "all: 105 async tools registered", `got ${tools.length}`);
+    ok(tools.length === 115, "all: 115 async tools registered", `got ${tools.length}`);
     ok(names.has("register-callback") && names.has("clear-callback-registry"), "all: registry tools present");
     ok(names.has("to-capitalize") && names.has("mime-types"), "all: dropped-by-primary tools present");
+    ok(names.has("spawn-on-child-process"), "all: demoted spawn-on-child-process still opt-in registrable");
+    ok(names.has("fetch-url") && names.has("hash-string") && names.has("parse-csv") && names.has("base64-encode"), "all: new secondary tools present");
     ok(!names.has("readdir-sync"), "all: isSync skips still apply");
 
     const dto = await client.callTool({ name: "date-time-object", arguments: { date: "2026-05-05T12:00:00" } });
@@ -148,6 +236,11 @@ async function main() {
       "all: date-time-object structured content correct",
       JSON.stringify(r)
     );
+
+    const b64 = await client.callTool({ name: "base64-decode", arguments: { str: "SGVsbG8=" } });
+    ok(b64.structuredContent?.result === "Hello", "all: base64-decode known vector", textOf(b64));
+    const b64bad = await client.callTool({ name: "base64-decode", arguments: { str: "a!b" } });
+    ok(b64bad.isError === true, "all: invalid base64 rejected as isError");
 
     const reg = await client.callTool({ name: "register-callback", arguments: { id: "smoke-condition", fnCode: "async () => true" } });
     ok(reg.structuredContent?.result?.registered === true, "all: register-callback registered", textOf(reg));
@@ -235,15 +328,125 @@ async function main() {
     unlinkSync(objectConfigPath);
   }
 
+  // ---- boot fails closed without path grants (mission 2f) -------------------
+  console.log("\n[fail-closed boot]");
+  const noPaths = spawnSync(process.execPath, [SERVER_PATH], { encoding: "utf8", env: cleanSpawnEnv() });
+  ok(noPaths.status === 1 && (noPaths.stderr || "").includes("Refusing to boot"),
+    "no path grants → exit 1 with fail-closed message", `${noPaths.status} ${(noPaths.stderr || "").slice(0, 200)}`);
+
+  const badHosts = spawnSync(process.execPath, [SERVER_PATH, "--allowed-paths", allowedPathsJson, "--allowed-hosts", "not-json"], { encoding: "utf8", env: cleanSpawnEnv() });
+  ok(badHosts.status === 1 && (badHosts.stderr || "").includes("Invalid JSON"), "--allowed-hosts invalid JSON exits 1", (badHosts.stderr || "").slice(0, 200));
+
+  const nonArrayHosts = spawnSync(process.execPath, [SERVER_PATH, "--allowed-paths", allowedPathsJson, "--allowed-hosts", '{"a":1}'], { encoding: "utf8", env: cleanSpawnEnv() });
+  ok(nonArrayHosts.status === 1 && (nonArrayHosts.stderr || "").includes("JSON array of host strings"), "--allowed-hosts non-array exits 1", (nonArrayHosts.stderr || "").slice(0, 200));
+
+  await withServer({ args: ["--allow-auto-paths"] }, async (client) => {
+    const { tools } = await client.listTools();
+    ok(tools.length === PRIMARY_TOOL_NAMES.length, "--allow-auto-paths boots with the default toolset", `got ${tools.length}`);
+    const paths = await client.callTool({ name: "get-user-allowed-paths", arguments: {} });
+    ok((paths.structuredContent?.result ?? []).length >= 1, "auto-detected safe paths active under --allow-auto-paths");
+  });
+
+  // ---- maxToolInputElements guard (mission 2b) ------------------------------
+  console.log("\n[maxToolInputElements]");
+  await withServer({ args: ["--allowed-paths", allowedPathsJson, "--toolset", "all"] }, async (client) => {
+    let rejected = false;
+    let errMsg = "";
+    try {
+      const big = await client.callTool({ name: "enumerate", arguments: { items: Array.from({ length: 1500 }, (_, i) => `item-${i}`) } });
+      if (big.isError) { rejected = true; errMsg = textOf(big); }
+    } catch (err) {
+      rejected = true;
+      errMsg = err?.message ?? String(err);
+    }
+    ok(rejected && /maximum|InvalidParams|-32602/i.test(errMsg), "oversized arguments rejected (>1000 elements)", errMsg.slice(0, 160) || "call succeeded — NOT rejected");
+    const stillAlive = await client.callTool({ name: "enumerate", arguments: { items: ["a", "b"] } });
+    ok(stillAlive.structuredContent?.result === "a or b", "server survives the rejection and keeps serving", textOf(stillAlive));
+  });
+
+  // ---- fetch-url host gating over the wire (mission 4g) ---------------------
+  console.log("\n[fetch-url gating]");
+  const gateServer = http.createServer((req, res) => {
+    if (req.url === "/ok") { res.writeHead(200, { "content-type": "text/plain" }); res.end("gated-ok"); }
+    else if (req.url === "/escape") { res.writeHead(302, { location: "http://127.0.0.1:9/escaped" }); res.end(); }
+    else { res.writeHead(404); res.end("nope"); }
+  });
+  await new Promise((r) => gateServer.listen(0, "127.0.0.1", r));
+  const gatePort = gateServer.address().port;
+  try {
+    await withServer({ args: ["--allowed-paths", allowedPathsJson, "--toolset", "all", "--allowed-hosts", JSON.stringify(["127.0.0.1"])] }, async (client) => {
+      const res = await client.callTool({ name: "fetch-url", arguments: { url: `http://127.0.0.1:${gatePort}/ok` } });
+      ok(res.structuredContent?.result?.body === "gated-ok", "fetch-url allows an allowlisted loopback host", textOf(res).slice(0, 150));
+    });
+
+    await withServer({ args: ["--allowed-paths", allowedPathsJson, "--toolset", "all"] }, async (client) => {
+      const res = await client.callTool({ name: "fetch-url", arguments: { url: `http://127.0.0.1:${gatePort}/ok` } });
+      ok(res.isError === true && textOf(res).includes("Denied Access Error"), "fetch-url denies when no hosts are configured", textOf(res).slice(0, 150));
+    });
+
+    // redirect-escape: only "localhost" granted; server redirects to 127.0.0.1
+    const hostsConfigPath = fileURLToPath(new URL(`./.tmp-config-hosts-${process.pid}.json`, import.meta.url));
+    writeFileSync(hostsConfigPath, JSON.stringify({
+      userAllowedPaths: [{ path: SAMPLE_DIR, permissions: "rwd" }],
+      networkAllowedHosts: ["localhost"],
+    }));
+    try {
+      await withServer({ args: ["--config", hostsConfigPath, "--toolset", "all"] }, async (client) => {
+        const okHop = await client.callTool({ name: "fetch-url", arguments: { url: `http://localhost:${gatePort}/ok` } });
+        ok(okHop.structuredContent?.result?.body === "gated-ok", "--config networkAllowedHosts channel works (localhost granted)", textOf(okHop).slice(0, 150));
+        let deniedHop = null;
+        try {
+          deniedHop = await client.callTool({ name: "fetch-url", arguments: { url: `http://localhost:${gatePort}/escape` } });
+        } catch (err) {
+          deniedHop = { isError: true, content: [{ type: "text", text: String(err?.message ?? err) }] };
+        }
+        ok(deniedHop.isError === true, "redirect escaping the allowlist is rejected per hop", textOf(deniedHop ?? {}).slice(0, 200));
+        ok((deniedHop && textOf(deniedHop)).includes("networkAllowedHosts"), "escape rejection names the allowlist", textOf(deniedHop ?? {}).slice(0, 200));
+      });
+    } finally {
+      unlinkSync(hostsConfigPath);
+    }
+  } finally {
+    gateServer.closeAllConnections();
+    await new Promise((r) => gateServer.close(r));
+  }
+
+  // ---- graceful shutdown (SIGINT; POSIX only — Windows can't deliver it) ----
+  if (process.platform === "win32") {
+    console.log("\n[graceful shutdown] SKIPPED on win32 (external SIGINT not deliverable); covered by CI ubuntu job");
+  } else {
+    console.log("\n[graceful shutdown]");
+    await new Promise((resolve) => {
+      const child = spawn(process.execPath, [SERVER_PATH, "--allowed-paths", allowedPathsJson], {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        env: cleanSpawnEnv(),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let ready = false;
+      const finish = (code) => {
+        ok(code === 0, `SIGINT leads to clean exit 0 (got ${code})`);
+        resolve();
+      };
+      child.stderr.on("data", (d) => {
+        if (!ready && String(d).includes("ready (stdio)")) {
+          ready = true;
+          child.kill("SIGINT");
+        }
+      });
+      child.on("exit", (code) => finish(code));
+      setTimeout(() => { if (child.exitCode === null) child.kill("SIGKILL"); }, 15000).unref?.();
+    });
+  }
+
   // ---- toolset failure modes -------------------------------------------------
   console.log("\n[toolset failure modes]");
-  const bogus = spawnSync(process.execPath, [SERVER_PATH, "--toolset", "definitely-not-a-toolset"], { encoding: "utf8" });
+  const bogus = spawnSync(process.execPath, [SERVER_PATH, "--allowed-paths", allowedPathsJson, "--toolset", "definitely-not-a-toolset"], { encoding: "utf8" });
   ok(bogus.status === 1 && (bogus.stderr || "").includes("Cannot load toolset"), "unknown toolset value exits with error", bogus.stderr);
 
   const badToolsetPath = fileURLToPath(new URL(`./.tmp-toolset-bad-${process.pid}.json`, import.meta.url));
   writeFileSync(badToolsetPath, JSON.stringify(["generate-uuid", "no-such-tool-xyz"]));
   try {
-    const unknownName = spawnSync(process.execPath, [SERVER_PATH, "--toolset", badToolsetPath], { encoding: "utf8" });
+    const unknownName = spawnSync(process.execPath, [SERVER_PATH, "--allowed-paths", allowedPathsJson, "--toolset", badToolsetPath], { encoding: "utf8" });
     ok(unknownName.status === 1 && (unknownName.stderr || "").includes("Unknown urlName"), "unknown urlName in toolset file exits with error", unknownName.stderr);
   } finally {
     unlinkSync(badToolsetPath);
@@ -254,9 +457,9 @@ async function main() {
 }
 
 const guard = setTimeout(() => {
-  console.error("TIMEOUT after 90s");
+  console.error("TIMEOUT after 180s");
   process.exit(1);
-}, 90000);
+}, 180000);
 guard.unref?.();
 
 main().catch((err) => {

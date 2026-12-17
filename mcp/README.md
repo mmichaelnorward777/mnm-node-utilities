@@ -3,16 +3,17 @@
 A self-contained [Model Context Protocol](https://modelcontextprotocol.io) server
 (stdio transport) that exposes the [`mnm-node-utilities`](../README.md) utility
 library to any MCP client (Claude Desktop, IDE extensions, the MCP
-Inspector, …) — by default through a curated 33-tool surface sized for agent
-context budgets, with the full 105-tool catalog one flag away.
+Inspector, …) — by default through a curated 37-tool surface sized for agent
+context budgets, with the full 115-tool catalog one flag away.
 
 **Docs map**
 
 | I want to… | Read |
 |---|---|
-| install, configure allowed paths, wire into a client | this README |
+| install, configure allowed paths/hosts, wire into a client | this README |
 | see every tool, its arguments, and what the toolsets contain | [`TOOLS.md`](TOOLS.md) |
-| read the argument-level catalog of all 116 descriptors | [`docs/mcp.md`](../docs/mcp.md) |
+| read the argument-level catalog of all 121 MCP-exposed functions | [`docs/mcp.md`](../docs/mcp.md) |
+| deploy hardened (container/systemd, the honest threat model) | [`DEPLOYMENT.md`](DEPLOYMENT.md) |
 | hand off repo state to the next session | [`current-agenda.md`](../current-agenda.md) |
 
 The parent library stays a **zero-dependency** package: all MCP-specific
@@ -97,13 +98,15 @@ All four carry the same entries used by the library
 
 ### JSON config file (`--config` / `MNM_CONFIG`)
 
-A file can hold either the bare array above, or an object that wraps it:
+A file can hold either the bare array above, or an object that wraps it
+(and optionally adds the network allowlist):
 
 ```json
 {
   "userAllowedPaths": [
     { "path": "F:/data/workspace", "permissions": "rwd" }
-  ]
+  ],
+  "networkAllowedHosts": ["api.example.com", "*.cdn.example.org"]
 }
 ```
 
@@ -118,23 +121,51 @@ Missing files, invalid JSON, and wrong shapes all exit immediately with
 `1` and a stderr message — the server never silently starts with a partial
 or guessed grant list.
 
-### ⚠️ Security warning — the auto-safe-paths fallback
+### ⚠️ Fail-closed boot — the auto-safe-paths fallback is opt-in
 
-If you provide **none of the four** configuration channels, the library falls
-back to auto-detecting "safe writable paths" (home directory,
-app-data folders, secondary drives and mounted volumes) and grants them
-**FULL `rwdx`** permissions. On a single-user workstation this may be
-acceptable; on anything else it is effectively an open file-system grant for
-whatever agent is driving the MCP server. **Set explicit allowed paths in
-production.** The server logs a loud stderr warning whenever it starts in this
-mode.
+If you provide **none of the four** configuration channels, the server
+**refuses to boot** (exit 1) — since 2026-12-16 this is an explicit decision
+rather than a warning. The historical fallback auto-detected "safe writable
+paths" (home directory, app-data folders, secondary drives and mounted
+volumes) and granted them **FULL `rwdx`** permissions: convenient on a
+single-user workstation, an open file-system grant everywhere else. If you
+deliberately want it, say so explicitly:
+
+```bash
+node server.js --allow-auto-paths          # or MNM_ALLOW_AUTO_PATHS=1
+```
+
+(Pre-4.0.0 behavior — warn and serve — is now opt-in only; that's one of the
+4.0.0 breaking changes.)
 
 All server logging goes to **stderr** — stdout carries only JSON-RPC frames.
 
+## Configuration — network gating (`fetch-url`)
+
+The `fetch-url` tool extends the permission thesis to the network and is
+**deny-by-default twice**: the host must match an allowlist entry, *and* the
+tool must be included in the [toolset](#toolsets--which-tools-get-registered)
+(it is NOT in `primary`). Channels, in precedence order:
+
+1. **`--allowed-hosts <json>`** — inline array of host entries
+2. **`--config` file** — `"networkAllowedHosts"` key
+3. **`MNM_ALLOWED_HOSTS`** — inline array (env)
+
+Entry grammar: `example.com` (exact, any port), `*.example.com` (domain +
+subdomains), `example.com:8443` (pinned port), `127.0.0.1` / `[::1]:8080`
+(IP literals), `localhost` (loopback alias, for local testing).
+
+Enforced per hop (incl. redirects, followed manually): http(s) scheme only;
+GET/HEAD only; the hostname's **resolved addresses** must be public (SSRF:
+loopback/private/CGNAT/link-local/multicast rejected unless the operator
+granted an IP literal or `localhost`); body streamed with `maxBytes` cap and
+`timeoutMs`. The DNS-rebinding caveat and full semantics:
+[`docs/network-utils.md`](../docs/network-utils.md).
+
 ## Toolsets — which tools get registered
 
-Not every deployment needs all 105 tools; 105 tool schemas cost an MCP client
-~21,000 tokens of context per conversation. The server therefore defaults to a
+Not every deployment needs all 115 tools; 115 tool schemas cost an MCP client
+~22,000 tokens of context per conversation. The server therefore defaults to a
 **curated reduced set** and lets you select the full catalog or a custom list,
 using the same argument/env pattern as the allowed-paths config:
 
@@ -143,15 +174,17 @@ using the same argument/env pattern as the allowed-paths config:
 | `--toolset <name\|path>` | `primary` (default), `all`, or path to a JSON file of `urlName`s |
 | `MNM_TOOLSET` | same values (CLI arg wins) |
 
-- **`primary` (default)** — the 33-tool curated set in
+- **`primary` (default)** — the 37-tool curated set in
   [`tools/primary-reduced.js`](tools/primary-reduced.js): permission-gated
-  file system, sandboxed exec, entropy (`generate-uuid`), deterministic
-  date/timezone math, URL decomposition, bulk data operations, and
+  file system (incl. `append-file`, `search-in-files`, `find-files-by-pattern`),
+  sandboxed exec, entropy (`generate-uuid`), deterministic date/timezone math,
+  URL decomposition, bulk data operations, `hash-file`, `git-read-only`, and
   `parse-validated-json`. Pure string/case transforms, duplicated helpers,
-  whole-table dumps, and the callback subsystem are **not registered by
-  default** — roughly 70% less client context, no loss of
-  agent-critical capability.
-- **`all`** — the entire catalog (105 async tools; the 11 `isSync` variants
+  whole-table dumps, the callback subsystem, `spawn-on-child-process` (zombie
+  factory over MCP — demoted 2026-12-16), and `fetch-url` (needs operator
+  host grants) are **not registered by default** — roughly 70% less client
+  context, no loss of agent-critical capability.
+- **`all`** — the entire catalog (115 async tools; the 12 `isSync` variants
   are always skipped per the host contract), including the callback/registry
   tools. Note `register-callback` accepts arbitrary function code — expose it
   only in trusted deployments.
@@ -159,7 +192,7 @@ using the same argument/env pattern as the allowed-paths config:
   `{ "tools": [...] }`. Parsed as data only. Unknown names fail the boot
   (fail-closed), so typos can't silently shrink your surface:
   ```json
-  ["generate-uuid", "read-file", "write-file"]
+  ["generate-uuid", "read-file", "write-file", "fetch-url"]
   ```
 
 ```bash
@@ -171,7 +204,7 @@ Tool selection happens in the server's registration loop only — `tools.js`'s
 successor, the full catalog, is untouched:
 
 ```
-mcp/tools/secondary-all-tools.js   the complete 116-descriptor catalog
+mcp/tools/secondary-all-tools.js   the complete 119-descriptor catalog
                                    (moved from the repo root `tools.js`;
                                    root `index.js` still re-exports it as
                                    `getMcpTools` for external hosts)
@@ -182,10 +215,11 @@ mcp/tools/primary-reduced.js       the curated default list (edit this to
 ## Behavior notes
 
 - **Registered tools:** depends on the [toolset](#toolsets--which-tools-get-registered) —
-  33 by default (`primary`), up to 105 (`all`). The 11 `isSync: true` variants
-  (e.g. `readdir-sync`, `read-file-sync`) are always skipped during
-  registration per the documented host contract — each has an async
-  counterpart, so no capability is lost.
+  **37** by default (`primary`), **115** with `all` (127 total names: 119
+  catalog descriptors + 8 added by the callback registry). The 12
+  `isSync: true` variants (e.g. `readdir-sync`, `read-file-sync`) are always
+  skipped during registration per the documented host contract — each has an
+  async counterpart, so no capability is lost.
 - **Structured output:** every tool declares an `outputSchema`; the server
   wraps each library handler so its JSON text payload is also returned as
   `structuredContent` and validated against the declared schema.
@@ -201,9 +235,11 @@ mcp/
 ├── package.json     owns @modelcontextprotocol/sdk + zod (NOT the repo root)
 ├── server.js        transport + registration + configuration only
 ├── tools/
-│   ├── secondary-all-tools.js   full 116-descriptor catalog (moved from root tools.js)
-│   └── primary-reduced.js       curated default list of 33 urlNames
+│   ├── secondary-all-tools.js   full 119-descriptor catalog (moved from root tools.js)
+│   └── primary-reduced.js       curated default list of 37 urlNames
 ├── TOOLS.md                     per-tool reference + toolset/custom-set usage
+├── Dockerfile                   hardened non-root container image (see DEPLOYMENT.md)
+├── DEPLOYMENT.md                container/systemd posture + honest threat model
 ├── test/
 │   └── smoke.js     end-to-end stdio smoke test (npm test)
 └── README.md        this file
@@ -216,11 +252,18 @@ npm test
 ```
 
 Spawns `server.js` over stdio across toolset modes and config channels and
-asserts: default registration equals the curated primary set exactly;
-`--toolset all` registers 105 with the callback registry lifecycle
-(register → list → status → clear); `MNM_TOOLSET` env and a custom toolset
-JSON file are honored; unknown toolset values/names fail closed; permission
-checks inside/outside the allowed set; a permission-denied `read-file` call;
-the `url-to-query-string-object` object/null shapes; `--allowed-paths`,
-`--config`, and `MNM_CONFIG` permission echoing; and missing/malformed config
-files exiting with errors.
+asserts (67 checks): default registration equals the curated primary set
+exactly (37); `--toolset all` registers 115 with the callback registry
+lifecycle (register → list → status → clear); `MNM_TOOLSET` env and a custom
+toolset JSON file are honored; unknown toolset values/names fail closed;
+oversized `tools/call` argument structures are rejected (InvalidParams)
+without killing the server; `fetch-url` gating against a loopback test server
+(allowlisted host passes, no-config denies, `--allowed-hosts` and config
+`networkAllowedHosts` echo grants, a redirect escaping the allowlist is
+rejected per hop); permission checks inside/outside the allowed set; a
+permission-denied `read-file` call; the `url-to-query-string-object`
+object/null shapes; `--allowed-paths`, `--config`, and `MNM_CONFIG` permission
+echoing; and missing/malformed config files exiting with errors. Graceful
+shutdown (SIGINT → exit 0) is asserted in the CI ubuntu job — external
+signals are not deliverable to the spawned server on Windows, so the check
+skips there.

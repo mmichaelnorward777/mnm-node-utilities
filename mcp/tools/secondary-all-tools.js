@@ -1,5 +1,6 @@
 /**
- * The COMPLETE MCP tool-descriptor catalog for mnm-node-utilities (116 descriptors).
+ * The COMPLETE MCP tool-descriptor catalog for mnm-node-utilities (119 descriptors;
+ * the callback registry adds 8 more at runtime → 127 total, 115 registrable).
  *
  * Relocated here from the repository root (`tools.js`) on 2026-12-14 so the MCP
  * tool layer lives with the MCP server. The root `index.js` still re-exports
@@ -1467,18 +1468,19 @@ export default function getMcpTools(z, utils) {
     generateUuid: {
       urlName: "generate-uuid",
       title: "Generate UUID",
-      description: "Generates a pseudo-unique string identifier (UUID-like) using a configurable radix (default 16).",
+      description: "Generates a unique identifier. Default algorithm 'rfc4122' is a crypto-random UUIDv4 via crypto.randomUUID() (radix ignored); pass 'pseudo' for the legacy time-seeded generator with configurable radix (collision-prone, opt-in only).",
       inputSchema: z.object({
-        radix: z.number().optional().default(16).describe("The radix for the generated characters (default 16)")
+        radix: z.number().optional().default(16).describe("The radix for the generated characters, pseudo mode only (default 16)"),
+        algorithm: z.enum(["pseudo", "rfc4122"]).optional().default("rfc4122").describe("'rfc4122' (default, crypto-random UUIDv4) or 'pseudo' (legacy time-seeded)")
       }),
       outputSchema: z.object({
-        result: z.string().describe("A pseudo-unique identifier string")
+        result: z.string().describe("A unique identifier string")
       }),
       metadata : {
         group : "general-utillities",
       },
-      handler: async ({ radix }) => {
-        const result = utils.generateUuid(radix);
+      handler: async ({ radix, algorithm }) => {
+        const result = utils.generateUuid(radix, algorithm);
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     },
@@ -2183,6 +2185,288 @@ export default function getMcpTools(z, utils) {
       },
       handler: async ({ mainUrl, subUrl }) => {
         const result = utils.checkSubDomain(mainUrl, subUrl);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+
+    // NEW CAPABILITIES (added 2026-12-16) — fs search/glob/append, hashing, CSV/base64,
+    // gated network fetch, read-only git.
+    appendFile: {
+      urlName: "append-file",
+      title: "Append File (Async)",
+      description: "Asynchronously appends data to a file (creates it when missing; JSONL-friendly). Requires write permission on the path.",
+      inputSchema: z.object({
+        path: z.string().describe("The path to the file"),
+        content: z.string().describe("The data to append (string)"),
+        encoding: z.string().optional().default("utf8").describe("File encoding (default: 'utf8')")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          result: z.boolean(),
+          status: z.string(),
+          message: z.string()
+        })
+      }),
+      metadata : {
+        group : "fs-file-utillities",
+      },
+      handler: async ({ path, content, encoding }) => {
+        const result = await utils.appendFile(path, content, { encoding: encoding || "utf8" });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    appendFileSync: {
+      urlName: "append-file-sync",
+      title: "Append File (Sync)",
+      description: "Synchronously appends data to a file (creates it when missing). Requires write permission on the path.",
+      inputSchema: z.object({
+        path: z.string().describe("The path to the file"),
+        content: z.string().describe("The data to append (string)"),
+        encoding: z.string().optional().default("utf8").describe("File encoding (default: 'utf8')")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          result: z.boolean(),
+          status: z.string(),
+          message: z.string()
+        })
+      }),
+      metadata : {
+        group : "fs-file-utillities",
+      },
+      handler: async ({ path, content, encoding }) => {
+        const result = utils.appendFileSync(path, content, { encoding: encoding || "utf8" });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      },
+      isSync: true,
+    },
+    searchInFiles: {
+      urlName: "search-in-files",
+      title: "Search In Files",
+      description: "Regex search over a permission-gated directory tree. filePattern is a glob over file base names (subset: * ? **). Binary/oversized files are skipped; results are capped (match entries carry file relative to root, 1-based line, text, optional context).",
+      inputSchema: z.object({
+        path: z.string().describe("Root directory to search (requires read permission)"),
+        pattern: z.string().describe("JavaScript regular expression to match per line"),
+        filePattern: z.string().optional().describe("Glob over file base names, e.g. '*.js' or '**/*.test.ts' (default: all files)"),
+        caseSensitive: z.boolean().optional().default(false).describe("Case-sensitive matching (default false)"),
+        contextLines: z.number().optional().default(0).describe("Lines of context before/after each match (default 0)"),
+        maxMatches: z.number().optional().default(200).describe("Total match cap (default 200)"),
+        maxPerFile: z.number().optional().default(50).describe("Per-file match cap (default 50)"),
+        excludedDirs: z.array(z.string()).optional().describe("Directory NAMES to skip anywhere in the tree, e.g. ['node_modules','.git']"),
+        maxFileSizeBytes: z.number().optional().default(2000000).describe("Skip files larger than this (default 2,000,000)")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          matches: z.array(z.object({
+            file: z.string().describe("Path relative to the search root, forward-slash separated"),
+            line: z.number().describe("1-based line number"),
+            text: z.string().describe("Matching line text"),
+            context: z.array(z.string()).optional().describe("Context lines (when contextLines > 0)")
+          })),
+          truncated: z.boolean().describe("true when a cap cut the results"),
+          filesScanned: z.number().describe("Text files actually scanned"),
+          error: z.string().optional().describe("Set when the regex was invalid or the walk failed")
+        })
+      }),
+      metadata : {
+        group : "fs-file-utillities",
+      },
+      handler: async ({ path, pattern, filePattern, caseSensitive, contextLines, maxMatches, maxPerFile, excludedDirs, maxFileSizeBytes }) => {
+        const result = await utils.searchInFiles({
+          path, pattern, filePattern, caseSensitive, contextLines, maxMatches, maxPerFile,
+          excludedDirs: excludedDirs ?? [],
+          maxFileSizeBytes
+        });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    findFilesByPattern: {
+      urlName: "find-files-by-pattern",
+      title: "Find Files By Pattern",
+      description: "Glob discovery over a permission-gated tree (e.g. '**/*.js'). Documented subset: * (within a segment), ? (single char), ** (across directories); everything else is literal. Returns root-relative paths, sorted, capped (maxResults).",
+      inputSchema: z.object({
+        root: z.string().describe("Root directory (requires read permission)"),
+        pattern: z.string().describe("Glob pattern; without '/' it matches base names at any depth, with '/' it matches the relative path"),
+        excludedDirs: z.array(z.string()).optional().describe("Directory NAMES to skip anywhere in the tree, e.g. ['node_modules']"),
+        maxResults: z.number().optional().default(1000).describe("Result cap (default 1000)")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          matches: z.array(z.string()).describe("Root-relative file paths, forward-slash separated, sorted"),
+          truncated: z.boolean().describe("true when maxResults cut the list"),
+          error: z.string().optional().describe("Set when the pattern was invalid or the walk failed")
+        })
+      }),
+      metadata : {
+        group : "fs-directory-utillities",
+      },
+      handler: async ({ root, pattern, excludedDirs, maxResults }) => {
+        const result = await utils.findFilesByPattern({ root, pattern, excludedDirs: excludedDirs ?? [], maxResults });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    hashString: {
+      urlName: "hash-string",
+      title: "Hash String",
+      description: "Cryptographic hash of a UTF-8 string. algorithm is allowlisted (sha256 default, sha512, sha1, md5); output hex (default) or base64.",
+      inputSchema: z.object({
+        data: z.string().describe("The string to hash"),
+        algorithm: z.enum(["sha256", "sha512", "sha1", "md5"]).optional().default("sha256").describe("Hash algorithm (allowlist)"),
+        outputEncoding: z.enum(["hex", "base64"]).optional().default("hex").describe("Digest encoding (default hex)")
+      }),
+      outputSchema: z.object({
+        result: z.string().describe("Hex or base64 digest")
+      }),
+      metadata : {
+        group : "hash-utillities",
+      },
+      handler: async ({ data, algorithm, outputEncoding }) => {
+        const result = utils.hashString(data, algorithm, outputEncoding);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    hashFile: {
+      urlName: "hash-file",
+      title: "Hash File",
+      description: "Cryptographic hash of a file, streamed (no full load) — download verification/dedupe. Requires read permission. algorithm allowlist: sha256 (default), sha512, sha1, md5.",
+      inputSchema: z.object({
+        path: z.string().describe("The file to hash (requires read permission)"),
+        algorithm: z.enum(["sha256", "sha512", "sha1", "md5"]).optional().default("sha256").describe("Hash algorithm (allowlist)"),
+        outputEncoding: z.enum(["hex", "base64"]).optional().default("hex").describe("Digest encoding (default hex)")
+      }),
+      outputSchema: z.object({
+        result: z.string().describe("Hex or base64 digest")
+      }),
+      metadata : {
+        group : "hash-utillities",
+      },
+      handler: async ({ path, algorithm, outputEncoding }) => {
+        const result = await utils.hashFile(path, algorithm, outputEncoding);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    parseCsv: {
+      urlName: "parse-csv",
+      title: "Parse CSV",
+      description: "RFC-4180 CSV parser: quoted delimiters/newlines, doubled-quote escapes, CRLF; rows array-of-arrays (header included when present). maxRows (0 = unlimited) caps output.",
+      inputSchema: z.object({
+        data: z.string().describe("The CSV text"),
+        delimiter: z.string().optional().default(",").describe("Field delimiter (default ',')"),
+        quote: z.string().optional().default('"').describe("Quote character (default double-quote)"),
+        escape: z.string().optional().default('"').describe("Escape character inside quotes (default doubles the quote)"),
+        maxRows: z.number().optional().default(0).describe("Row cap, 0 = unlimited (default 0)")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          rows: z.array(z.array(z.string())).describe("Parsed rows (header row included when present)"),
+          truncated: z.boolean().describe("true when maxRows cut the input")
+        })
+      }),
+      metadata : {
+        group : "string-utillities",
+      },
+      handler: async ({ data, delimiter, quote, escape, maxRows }) => {
+        const result = utils.parseCsv(data, { delimiter, quote, escape, maxRows });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    base64Encode: {
+      urlName: "base64-encode",
+      title: "Base64 Encode",
+      description: "Encodes a string to base64 (utf-8 input).",
+      inputSchema: z.object({
+        str: z.string().describe("The text to encode"),
+        encoding: z.string().optional().default("utf8").describe("Input text encoding (default utf8)")
+      }),
+      outputSchema: z.object({
+        result: z.string().describe("base64 string")
+      }),
+      metadata : {
+        group : "string-utillities",
+      },
+      handler: async ({ str, encoding }) => {
+        const result = utils.base64Encode(str, encoding);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    base64Decode: {
+      urlName: "base64-decode",
+      title: "Base64 Decode",
+      description: "Decodes a base64 string to UTF-8. Strict validation: illegal characters, mid-string padding, and impossible lengths are rejected (isError result) instead of silently mangled.",
+      inputSchema: z.object({
+        str: z.string().describe("The base64 string to decode")
+      }),
+      outputSchema: z.object({
+        result: z.string().describe("Decoded text")
+      }),
+      metadata : {
+        group : "string-utillities",
+      },
+      handler: async ({ str }) => {
+        const result = utils.base64Decode(str);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    fetchUrl: {
+      urlName: "fetch-url",
+      title: "Fetch URL (Gated)",
+      description: "Fail-closed HTTP GET/HEAD: host must match the server's networkAllowedHosts allowlist; scheme http(s) only; resolved addresses checked against private/loopback/link-local ranges (SSRF); redirects re-validated per hop; streamed body capped at maxBytes. Text bodies only (binary content discarded with a note). DNS-rebinding caveat documented.",
+      inputSchema: z.object({
+        url: z.string().describe("Absolute http(s) URL"),
+        method: z.enum(["GET", "HEAD"]).optional().default("GET").describe("GET or HEAD only"),
+        headers: z.record(z.string()).optional().describe("Optional request headers"),
+        timeoutMs: z.number().optional().default(15000).describe("Overall timeout (default 15000)"),
+        maxBytes: z.number().optional().default(5000000).describe("Response body cap (default 5,000,000)"),
+        maxRedirects: z.number().optional().default(5).describe("Redirect hop cap (default 5)")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          ok: z.boolean(),
+          status: z.number(),
+          statusText: z.string(),
+          headers: z.record(z.string()),
+          contentType: z.string(),
+          binary: z.boolean(),
+          body: z.string().nullable().describe("UTF-8 text body (null for HEAD/binary/no body)"),
+          bytes: z.number(),
+          truncated: z.boolean(),
+          finalUrl: z.string(),
+          message: z.string().optional()
+        })
+      }),
+      metadata : {
+        group : "network-utillities",
+      },
+      handler: async ({ url, method, headers, timeoutMs, maxBytes, maxRedirects }) => {
+        const result = await utils.fetchUrl({ url, method, headers: headers ?? {}, timeoutMs, maxBytes, maxRedirects });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    gitReadOnly: {
+      urlName: "git-read-only",
+      title: "Git Read-Only",
+      description: "Run an allowlisted read-only git subcommand (status, log, diff, show, blame, ls-files, rev-parse, describe) in a cwd with read permission. Shell-free spawn; pagers/ext-diff/ext-transport disabled; config injection (-c, --git-dir, --work-tree, --output, --config...) and all ambient GIT_* env blocked; creates no files. git stays banned in run-system-command.",
+      inputSchema: z.object({
+        cwd: z.string().describe("Repository (or subdir) to run in — requires read permission"),
+        subcommand: z.enum(["status", "log", "diff", "show", "blame", "ls-files", "rev-parse", "describe"]).describe("Read-only git subcommand (allowlist)"),
+        args: z.array(z.string()).optional().describe("Arguments for the subcommand, e.g. ['-n', '5'] or ['HEAD:README.md']"),
+        timeoutMs: z.number().optional().default(30000).describe("Kill the git child after this many ms (default 30000)")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          exitCode: z.number().nullable(),
+          message: z.string(),
+          stdout: z.string(),
+          stderr: z.string(),
+          truncated: z.boolean()
+        })
+      }),
+      metadata : {
+        group : "git-utillities",
+      },
+      handler: async ({ cwd, subcommand, args, timeoutMs }) => {
+        const result = await utils.gitReadOnly(cwd, subcommand, args ?? [], { timeoutMs });
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     }

@@ -1,6 +1,15 @@
+import * as crypto from "crypto";
+
 export default function getGeneralUtils()   {
 
-    function generateUuid(num = 16) {
+    // algorithm: "rfc4122" (default — crypto-random UUIDv4 via
+    // crypto.randomUUID(); the radix argument is ignored) or "pseudo"
+    // (legacy time-seeded generator, keeps the configurable radix — collision-
+    // prone, pass it explicitly only if you depend on the old output shape).
+    function generateUuid(num = 16, algorithm = "rfc4122") {
+        if (algorithm === "rfc4122") {
+            return crypto.randomUUID();
+        }
         let dt = new Date().getTime();
 
         return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
@@ -109,6 +118,21 @@ export default function getGeneralUtils()   {
         // Returns a random integer in [min, max) — the upper bound is exclusive.
         if (max < min) {
             [min, max] = [max, min];
+        }
+        if (max === min) {
+            return min;
+        }
+        // CSPRNG-backed draw (same [min, max) contract, uniform); falls back to
+        // the legacy Math.random path for non-finite input (returns NaN, as
+        // before) or if crypto.randomInt is somehow unavailable.
+        const useCrypto =
+            typeof crypto.randomInt === "function" &&
+            Number.isFinite(min) &&
+            Number.isFinite(max) &&
+            Number.isInteger(min) &&
+            Number.isInteger(max);
+        if (useCrypto) {
+            return crypto.randomInt(min, max);
         }
         return Math.floor(Math.random() * (max - min)) + min;
     }

@@ -1,4 +1,4 @@
-# MNM-NODE-UTILITIES V3
+# MNM-NODE-UTILITIES V4
 
 **A modular, capability-based, security-first utility library for Node.js applications**. Built for modern Node.js applications, automation tools, AI agents, Electron apps, CLIs, and local AI runtimes, MNM Node Utilities provides a collection of lightweight utility modules while enforcing a strict permission-based security model for file system and system-level operations.
 
@@ -14,7 +14,7 @@ All modules are built as ES Modules, are lightweight, framework-agnostic, and ea
 
 ---
 
-## What is MNM Node Utilities V3 for?
+## What is MNM Node Utilities V4 for?
 
 Apart from solving the following problems:
 
@@ -124,8 +124,12 @@ CLI Tools
     - [Objects/Array Utils](#objectsarray-utils)
     - [String Utils](#string-utils)
     - [URL Utils](#url-utils)
+    - [Hash Utils](#hash-utils)
+    - [Network Utils](#network-utils)
+    - [Git Utils](#git-utils)
 4. [Testing](#testing)
-5. [License](#license)
+5. [MCP Server Integration](#mcp-server-integration)
+6. [License](#license)
 
 ---
 
@@ -1116,6 +1120,66 @@ Asynchronously creates a directory path if it does not exist.
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "write" permission.
 
+#### 44. `appendFile(filePath, data, options)`
+
+Asynchronously appends data to a file (JSONL-friendly — no read-modify-write cycle).
+
+*   **Arguments:**
+    *   `filePath` (`string`): The path to the file.
+    *   `data` (`string` | `Buffer`): The data to append.
+    *   `options` (`Object`): Options for `fs.promises.appendFile` (default: `{ encoding: "utf8" }`).
+*   **Returns:**
+    *   `Promise<Object>`:
+        *   On success: `{ result: true, status: "success", message: string }`
+        *   On failure: `{ result: false, status: "failed", message: string, reason: string }`
+*   **Throws:**
+    *   `Error`: If the path is not allowed or lacks "write" permission.
+
+#### 45. `appendFileSync(filePath, data, options)`
+
+Synchronously appends data to a file. Same contract as `appendFile`.
+
+*   **Arguments:**
+    *   `filePath` (`string`): The path to the file.
+    *   `data` (`string` | `Buffer`): The data to append.
+    *   `options` (`Object`): Options for `fs.appendFileSync` (default: `{ encoding: "utf8" }`).
+*   **Returns:**
+    *   `Object`: `{ result: true, status: "success", message: string }` or `{ result: false, status: "failed", message: string, reason: string }`.
+*   **Throws:**
+    *   `Error`: If the path is not allowed or lacks "write" permission.
+
+#### 46. `searchInFiles({ path, pattern, filePattern, caseSensitive, contextLines, maxMatches, maxPerFile, excludedDirs, maxFileSizeBytes })`
+
+Regex search over a permission-gated directory tree. Binary files (containing a NUL byte) and files larger than `maxFileSizeBytes` (default `2,000,000`) are skipped.
+
+*   **Arguments (options object):**
+    *   `path` (`string`): Root directory to search — needs "read".
+    *   `pattern` (`string`): JavaScript regular expression, matched per line.
+    *   `filePattern` (`string`, optional): Glob over file base names — subset: `*`, `?`, `**` (no braces, character classes, or extended globs).
+    *   `caseSensitive` (`boolean`, optional): Default `false`.
+    *   `contextLines` (`number`, optional): Attach `context` (lines before + the match + after) to each match. Default `0`.
+    *   `maxMatches` (`number`, optional): Total cap, default `200`.
+    *   `maxPerFile` (`number`, optional): Per-file cap, default `50`.
+    *   `excludedDirs` (`string[]`, optional): Directory names to skip anywhere in the tree.
+*   **Returns:**
+    *   `Promise<Object>`: `{ matches: [{ file, line, text, context? }], truncated, filesScanned, error? }` — `file` paths are root-relative and forward-slash separated; `truncated` is `true` when a cap cut results. An invalid regex or a walk failure sets `error` instead of throwing.
+*   **Throws:**
+    *   `Error`: If the path is not allowed or lacks "read" permission.
+
+#### 47. `findFilesByPattern({ root, pattern, excludedDirs, maxResults })`
+
+Glob file discovery.
+
+*   **Arguments (options object):**
+    *   `root` (`string`): Directory to walk — needs "read".
+    *   `pattern` (`string`): Glob. Without `/` it matches **base names at any depth** (`"*.js"` finds `src/a.js`); with `/` it matches the root-relative path (`"src/**/*.ts"`). Subset: `*`, `?`, `**` — braces, character classes, and extended globs are **not** supported; every other character is literal. The hand-rolled matcher is identical on every Node version (≥ 18), so results are deterministic.
+    *   `excludedDirs` (`string[]`, optional): Directory names to skip anywhere.
+    *   `maxResults` (`number`, optional): Cap, default `1000`.
+*   **Returns:**
+    *   `Promise<Object>`: `{ matches: string[], truncated, error? }` — root-relative, forward-slash separated, **sorted** (deterministic).
+*   **Throws:**
+    *   `Error`: If the root is not allowed or lacks "read" permission.
+
 ---
 
 ## General Utils
@@ -1132,14 +1196,15 @@ npm run test-general-utils
 
 ### API Reference
 
-#### 1. `generateUuid(num)`
+#### 1. `generateUuid(num, algorithm)`
 
 Generates a pseudo-unique string identifier (UUID-like).
 
 *   **Arguments:**
-    *   `num` (`number`, optional): The radix for the generated characters (default `16` for hexadecimal).
+    *   `num` (`number`, optional): The radix for the generated characters (default `16` for hexadecimal). Ignored in `rfc4122` mode.
+    *   `algorithm` (`string`, optional): `"rfc4122"` (default since 4.0.0 — crypto-random UUIDv4 via `crypto.randomUUID()`, `num` ignored) or `"pseudo"` (legacy time-seeded generator, keeps the configurable radix; collision-prone, opt-in only).
 *   **Returns:**
-    *   `string`: A random alphanumeric string (e.g., `"a1b2c3d4-e5f6-7890-abcd-ef1234567890"`).
+    *   `string`: By default a spec-shaped UUIDv4 (e.g., `"e3b0c442-98fc-4a10-95b2-2b5a0e3c1f7d"`); in `"pseudo"` mode the legacy UUID-shaped alphanumeric string.
 *   **Throws:**
     *   None.
 
@@ -1205,7 +1270,7 @@ Generates a random integer within the range `[min, max)`.
     *   `min` (`number`, optional): The lower bound (inclusive). Default `0`.
     *   `max` (`number`, optional): The upper bound (exclusive). Default `10`. (If `max < min`, the bounds are swapped.)
 *   **Returns:**
-    *   `number`: A random integer in `[min, max)`. For example, `getRandomNumber(5, 10)` returns values from `5` to `9`.
+    *   `number`: A random integer in `[min, max)`. For example, `getRandomNumber(5, 10)` returns values from `5` to `9`. Integer bounds use the CSPRNG (`crypto.randomInt`, uniform); non-finite input falls back to the legacy `Math.random` path and returns `NaN`, as before.
 *   **Throws:**
     *   None.
 
@@ -1393,7 +1458,8 @@ Executes a system command within a restricted working directory, verifying execu
     * Security Restrictions Enforced Automatically:
     * Physical Path Checking: Forces resolution of symbolic links and directory shortcuts via physical canonicalization before checking permissions.
     * Command Chaining Block: Instantly rejects any payload utilizing tokens like ;, &&, or |.
-    * Binary Restrictions: Explicitly denies entry points for git, rm, shell interpreters (sh, bash, cmd, powershell), and similar primitives.
+    * Binary Restrictions: Explicitly denies entry points for git, rm, shell interpreters (sh, bash, cmd, powershell), and similar primitives. The lookup normalizes the command token to its bare lowercase basename with any `.exe`/`.cmd`/`.bat`/`.com` extension stripped, so `git.exe`, `GIT`, `cmd.exe`, and `./git` hit the same bans.
+    * Override Flags: Directory-override flags (`--prefix`, `-g`, `--global`, `--target`, `-t`, `--root`) are rejected in arguments — checked against the flag **name** (the part before `=`), so value-attached forms like npm's `--prefix=./elsewhere` or pip's `-t=path` hit the same bans as the bare flags.
     * Argument Character Whitelist: After the filters above, the command and every argument may only contain `A-Z a-z 0-9 . _ - / \ , : + @ ~`. Shell metacharacters (`>`, `<`, `&`, `|`, `%`, quotes, etc.) cannot reach the shell, so arguments can never become redirections or injections. On Windows the sanitized command runs as one concatenated string through `cmd.exe` — required to resolve `.cmd`/`.bat` shims such as `npm` — without the DEP0190 args-concatenation hazard.
     * Secret Masking: The child process environment is stripped to `PATH` only, hiding host credentials from the child runtime process context.
 
@@ -1651,6 +1717,41 @@ Converts a string into `camelCase` or `PascalCase`.
 *   **Throws:**
     *   None.
 
+#### 7. `parseCsv(data, options)`
+
+Parses CSV text with a dependency-free, spec-accurate state machine (RFC 4180: quoted delimiters, escaped quotes, embedded newlines, CRLF or LF line endings; no phantom trailing empty row).
+
+*   **Arguments:**
+    *   `data` (`string`): The CSV text.
+    *   `options` (`Object`, optional): `{ delimiter = ",", quote = '"', escape = '"', maxRows = 0 }` (`maxRows` of `0` means unlimited).
+*   **Returns:**
+    *   `Object`: `{ rows: string[][], truncated: boolean }` — the header row is included if present; `truncated` is `true` when `maxRows` cut the input short.
+*   **Throws:**
+    *   None.
+
+#### 8. `base64Encode(str, encoding)`
+
+Encodes a string as base64.
+
+*   **Arguments:**
+    *   `str` (`string`): The text to encode.
+    *   `encoding` (`string`, optional): Source encoding (default `"utf8"`).
+*   **Returns:**
+    *   `string`: The base64 representation.
+*   **Throws:**
+    *   None.
+
+#### 9. `base64Decode(str)`
+
+Decodes base64 with **strict** validation: legal alphabet, padding only at the end (≤ 2), and impossible unpadded lengths (`4n + 1`) rejected. Garbage throws instead of coming back mangled (`Buffer.from` would silently ignore all of that).
+
+*   **Arguments:**
+    *   `str` (`string`): The base64 text.
+*   **Returns:**
+    *   `string`: The decoded UTF-8 string.
+*   **Throws:**
+    *   `Error`: `"Invalid base64 input"` for malformed input.
+
 ---
 
 ## URL Utils
@@ -1762,6 +1863,116 @@ Checks if `subUrl` is a subdomain of `mainUrl`.
 
 ---
 
+## Hash Utils
+
+Deterministic digests via Node's built-in `crypto` — work an LLM cannot compute (download verification, dedupe, cache keys). The algorithm set is an explicit **allowlist** (`sha256`, `sha512`, `sha1`, `md5`), deliberately *not* `crypto.getHashes()` wholesale, so broken/exotic primitives can't be selected by accident.
+
+### Testing the Module
+
+To run the tests for this module, execute the following command from the project root:
+
+```bash
+npm run test-hash-utils
+```
+
+### API Reference
+
+#### 1. `hashString(data, algorithm, outputEncoding)`
+
+Hashes a UTF-8 string.
+
+*   **Arguments:**
+    *   `data` (`string`): The text to hash.
+    *   `algorithm` (`string`, optional): `sha256` (default), `sha512`, `sha1`, or `md5`.
+    *   `outputEncoding` (`string`, optional): `hex` (default) or `base64`.
+*   **Returns:**
+    *   `string`: The digest in the requested encoding (e.g., SHA-256 of `"abc"` → `"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"`).
+*   **Throws:**
+    *   `Error`: For an algorithm outside the allowlist, or an encoding other than `hex`/`base64`.
+
+#### 2. `hashFile(filePath, algorithm, outputEncoding)`
+
+Hashes a file by **streaming** it (the file is never loaded into memory whole).
+
+*   **Arguments:**
+    *   `filePath` (`string`): The file to hash — needs "read".
+    *   `algorithm` (`string`, optional): As in `hashString`.
+    *   `outputEncoding` (`string`, optional): As in `hashString`.
+*   **Returns:**
+    *   `Promise<string>`: The digest.
+*   **Throws:**
+    *   `Error`: `Denied Access Error` without "read" permission, or an `fs` error reading the file.
+
+---
+
+## Network Utils
+
+Extends the library's permission thesis to the network: `fetchUrl` is a zero-dependency (global `fetch`) HTTP client behind a **fail-closed host allowlist** with SSRF controls. Configure at factory time (`getUtilities({ networkAllowedHosts: [...] })`) or, for the MCP server, via `--allowed-hosts` / config `networkAllowedHosts` / `MNM_ALLOWED_HOSTS`. **With no grants, every request is denied.**
+
+Allowlist entry grammar: `example.com` (exact, any port), `*.example.com` (domain + subdomains), `example.com:8443` (pinned port), `127.0.0.1` / `[::1]:8080` (IP literals), `localhost` (loopback alias for local testing).
+
+Enforced **per hop** (redirects are followed manually and re-validated): http(s) scheme only; GET/HEAD only; the hostname's *resolved addresses* must be public — loopback, RFC1918, CGNAT, link-local, multicast, reserved — unless the matching allowlist entry is an IP literal or `localhost`; body streamed with a hard `maxBytes` cap; `timeoutMs` and `maxRedirects` bounded.
+
+> **Known limitation (documented honestly):** a DNS-rebinding server can answer the pre-flight lookup with a public IP and the request's own resolution with a private one (TOCTOU). The pre-resolution check narrows the window but does not close it — only allow hosts you trust.
+
+### Testing the Module
+
+```bash
+npm run test-network-utils
+```
+
+### API Reference
+
+#### 1. `fetchUrl({ url, method, headers, timeoutMs, maxBytes, maxRedirects })`
+
+*   **Arguments:**
+    *   `url` (`string`): The URL to fetch (http/https only).
+    *   `method` (`string`, optional): `GET` (default) or `HEAD`.
+    *   `headers` (`Object`, optional): Extra request headers.
+    *   `timeoutMs` (`number`, optional): Default `15000`.
+    *   `maxBytes` (`number`, optional): Response body cap, default `5,000,000`.
+    *   `maxRedirects` (`number`, optional): Default `5` (each hop re-gated).
+*   **Returns:**
+    *   `Promise<Object>`: `{ ok, status, statusText, headers, contentType, binary, body, bytes, truncated, finalUrl, message? }` — text responses fill `body` (with `truncated: true` when the cap cut it); binary content types return `binary: true, body: null, bytes: 0` (metadata only — bytes are not piped through the response).
+*   **Throws:**
+    *   `Error`: `Denied Access Error …` for no-config, scheme violations, non-allowlisted hosts, private/resolved-internal addresses, and redirect-chain overflow; other fetch/DNS failures surface as errors too.
+
+---
+
+## Git Utils
+
+Read-only git repository visibility **without the write vectors**. `runSystemCommand` keeps `git` banned; this is a separate, deliberately narrower execution path: `spawn("git", [...forcedFlags, subcommand, ...args])` with **no shell**, so there is no metacharacter surface by construction.
+
+Hardening, all enforced inside the module:
+
+*   **Subcommand allowlist:** `status`, `log`, `diff`, `show`, `blame`, `ls-files`, `rev-parse`, `describe` — everything else rejected.
+*   **Forced global flags:** `--no-pager -c core.pager=cat -c protocol.ext.allow=never` (injected before the subcommand).
+*   **Argument blacklist:** `-c`, `-C`, `--git-dir`, `--work-tree`, `--namespace`, `--super-prefix`, `--config*`, `--output*`, `--exec-path`, `--paginate`, … — including value-attached forms (`--output=evil.txt`).
+*   **Environment rebuilt from scratch:** `PATH` plus `GIT_CONFIG_GLOBAL` → null device, `GIT_CONFIG_NOSYSTEM=1`, and hardening vars; every ambient `GIT_*` variable (incl. `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_DIR`) is stripped, so no user/system gitconfig or env injection can reach the child.
+*   **Output byte cap + timeout** that kills the child process.
+
+### Testing the Module
+
+```bash
+npm run test-git-utils
+```
+
+### API Reference
+
+#### 1. `gitReadOnly(cwd, subcommand, args, options)`
+
+*   **Arguments:**
+    *   `cwd` (`string`): Repository directory — needs "read".
+    *   `subcommand` (`string`): One of the allowlisted read-only subcommands.
+    *   `args` (`string[]`, optional): Additional arguments (blacklisted forms rejected).
+    *   `options` (`Object`, optional): `{ timeoutMs }`.
+*   **Returns:**
+    *   `Promise<Object>`: `{ statusOk, exitCode, message, stdout, stderr, truncated }` — every blocked vector (bad subcommand, banned argument, unauthorized directory) **resolves** `statusOk: false` with the reason, mirroring `runSystemCommand`'s shape. (Over MCP the `subcommand` is additionally constrained by a `z.enum`, so blocked verbs are rejected at the schema layer before the handler runs.)
+*   **Throws:**
+    *   None.
+
+---
+
 ## Testing
 
 Each module has its own test suite. You can test for specific modules using the scripts defined in `package.json`.
@@ -1777,6 +1988,9 @@ npm run test-node-utils
 npm run test-objects-array-utils
 npm run test-string-utils
 npm run test-url-utils
+npm run test-hash-utils
+npm run test-git-utils
+npm run test-network-utils
 ```
 
 ---
@@ -1866,12 +2080,19 @@ node server.js --allowed-paths '[{"path":"F:/data/workspace","permissions":"rwd"
 
 See [`mcp/README.md`](mcp/README.md) for configuration formats — the allowed
 paths can be passed inline (`--allowed-paths` / `MNM_ALLOWED_PATHS`) or via a
-JSON config file (`--config <path>` / `MNM_CONFIG`) — the toolset selector
-(`--toolset primary|all|<json-file>` / `MNM_TOOLSET`, defaulting to a curated
-33-tool set instead of the full 105 to keep MCP client context small — see
-[`mcp/TOOLS.md`](mcp/TOOLS.md) for the tool-by-tool reference), and an
-important security warning about the auto-safe-paths fallback. The full
-tool-descriptor catalog now lives at
+JSON config file (`--config <path>` / `MNM_CONFIG`), and network grants for
+`fetch-url` via `--allowed-hosts` / config `networkAllowedHosts` /
+`MNM_ALLOWED_HOSTS` — the toolset selector (`--toolset primary|all|<json-file>`
+/ `MNM_TOOLSET`, defaulting to a curated **37**-tool agent set instead of the
+full **115** to keep MCP client context small — see
+[`mcp/TOOLS.md`](mcp/TOOLS.md) for the tool-by-tool reference), and the
+**fail-closed boot** rule: without an explicit path grant the server refuses
+to start (the old warn-and-serve auto-safe-paths fallback is opt-in via
+`--allow-auto-paths` / `MNM_ALLOW_AUTO_PATHS=1`, since it grants FULL `rwdx`
+to auto-detected locations). Container/systemd deployment posture — with the
+honest framing that OS-level isolation, not the permission model, is the real
+security boundary — is in [`mcp/DEPLOYMENT.md`](mcp/DEPLOYMENT.md). The full
+tool-descriptor catalog (119 descriptors) lives at
 [`mcp/tools/secondary-all-tools.js`](mcp/tools/secondary-all-tools.js);
 `index.js` still exports `getMcpTools` from there, so the integration code
 above is unchanged.

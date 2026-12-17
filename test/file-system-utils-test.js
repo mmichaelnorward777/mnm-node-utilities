@@ -45,8 +45,11 @@ const {
     deleteDirSync,
     readFile,
     readFileSync,
+    appendFile,
     writeFile,
     writeFileSync,
+    searchInFiles,
+    findFilesByPattern,
     deleteFile,
     deleteFileSync,
     getFileSize,
@@ -571,6 +574,176 @@ runner.describe('File System Utils', () => {
         assertEqual(res, testDir.replace(/\\/g, "/"));
         assertTrue(isDirectory(testDir));
         cleanupDir(testDir);
+    });
+
+    // --- appendFile / appendFileSync ---
+    runner.it('appendFile: appends to an existing file (round-trip)', async () => {
+        const testDir = getTestDir("append");
+        mkdirSync(testDir);
+        const filePath = path.join(testDir, "log.txt");
+        try {
+            await writeFile(filePath, "line1\n");
+            const res = await appendFile(filePath, "line2\n");
+            assertTrue(res.status === "success", JSON.stringify(res));
+            const { data } = await readFile(filePath);
+            assertEqual(data, "line1\nline2\n");
+        } finally {
+            cleanupDir(testDir);
+        }
+    });
+
+    runner.it('appendFile: creates the file when missing (JSONL-friendly)', async () => {
+        const testDir = getTestDir("appendNew");
+        mkdirSync(testDir);
+        const filePath = path.join(testDir, "events.jsonl");
+        try {
+            await appendFile(filePath, '{"e":1}\n');
+            await appendFile(filePath, '{"e":2}\n');
+            const { data } = await readFile(filePath);
+            assertEqual(data, '{"e":1}\n{"e":2}\n');
+        } finally {
+            cleanupDir(testDir);
+        }
+    });
+
+    runner.it('appendFile: denied outside allowed paths', async () => {
+        let threw = false;
+        try {
+            await appendFile(path.join(dirname, "..", "package.json"), "x");
+        } catch (err) {
+            threw = (err.message || "").includes("Denied Access Error");
+        }
+        assertTrue(threw, "appendFile outside allowed paths must throw Denied Access Error");
+    });
+
+    // --- searchInFiles ---
+    const seedSearchDir = () => {
+        const testDir = getTestDir("search");
+        fs.mkdirSync(path.join(testDir, "src"), { recursive: true });
+        fs.mkdirSync(path.join(testDir, "node_modules", "pkg"), { recursive: true });
+        fs.writeFileSync(path.join(testDir, "src", "a.js"), "const needle = 1;\nno match here\nNEEDLE upper\n");
+        fs.writeFileSync(path.join(testDir, "src", "b.txt"), "nothing to see\n");
+        fs.writeFileSync(path.join(testDir, "node_modules", "pkg", "c.js"), "needle in node_modules\n");
+        return testDir;
+    };
+
+    runner.it('searchInFiles: finds matches with file/line/text, relative paths', async () => {
+        const testDir = seedSearchDir();
+        try {
+            const result = await searchInFiles({ path: testDir, pattern: "needle", excludedDirs: ["node_modules"] });
+            assertTrue(!result.error, JSON.stringify(result));
+            assertEqual(result.matches.length, 2);
+            assertEqual(result.matches[0].file, "src/a.js");
+            assertEqual(result.matches[0].line, 1);
+            assertTrue(result.matches[0].text.includes("needle"));
+            assertTrue(!result.truncated);
+            // default case-insensitive finds the NEEDLE line too
+            assertEqual(result.matches[1].line, 3);
+        } finally {
+            cleanupDir(testDir);
+        }
+    });
+
+    runner.it('searchInFiles: caseSensitive + filePattern filters', async () => {
+        const testDir = seedSearchDir();
+        try {
+            const cs = await searchInFiles({ path: testDir, pattern: "needle", caseSensitive: true, excludedDirs: ["node_modules"] });
+            assertEqual(cs.matches.length, 1);
+            const txt = await searchInFiles({ path: testDir, pattern: "needle", filePattern: "*.txt", excludedDirs: ["node_modules"] });
+            assertEqual(txt.matches.length, 0);
+            const js = await searchInFiles({ path: testDir, pattern: "needle", filePattern: "*.js", excludedDirs: ["node_modules"] });
+            assertEqual(js.matches.length, 2);
+        } finally {
+            cleanupDir(testDir);
+        }
+    });
+
+    runner.it('searchInFiles: contextLines, maxMatches/maxPerFile truncation', async () => {
+        const testDir = getTestDir("searchCaps");
+        fs.mkdirSync(testDir, { recursive: true });
+        const lines = [];
+        for (let i = 0; i < 300; i += 1) lines.push(i % 2 === 0 ? `needle ${i}` : "padding");
+        fs.writeFileSync(path.join(testDir, "many.txt"), lines.join("\n"));
+        try {
+            const withContext = await searchInFiles({ path: testDir, pattern: "needle", contextLines: 1, maxMatches: 3 });
+            assertEqual(withContext.matches.length, 3);
+            assertTrue(withContext.truncated === true, "maxMatches cap must set truncated");
+            assertTrue(Array.isArray(withContext.matches[1].context) && withContext.matches[1].context.length === 3,
+                `expected 3 context lines, got ${JSON.stringify(withContext.matches[1].context)}`);
+
+            const perFile = await searchInFiles({ path: testDir, pattern: "needle", maxPerFile: 5 });
+            assertEqual(perFile.matches.length, 5);
+            assertTrue(perFile.truncated === true, "maxPerFile cap must set truncated");
+        } finally {
+            cleanupDir(testDir);
+        }
+    });
+
+    runner.it('searchInFiles: invalid regex reports error, skips binary files', async () => {
+        const testDir = seedSearchDir();
+        try {
+            const bad = await searchInFiles({ path: testDir, pattern: "([unclosed" });
+            assertTrue(bad.matches.length === 0 && !!bad.error, "invalid regex must report an error");
+
+            fs.writeFileSync(path.join(testDir, "bin.dat"), "needle\u0000binary");
+            const result = await searchInFiles({ path: testDir, pattern: "needle", excludedDirs: ["node_modules"] });
+            assertTrue(!result.matches.some((m) => m.file === "bin.dat"), "binary file must be skipped");
+        } finally {
+            cleanupDir(testDir);
+        }
+    });
+
+    runner.it('searchInFiles: denied outside allowed paths', async () => {
+        let threw = false;
+        try {
+            await searchInFiles({ path: path.join(dirname, ".."), pattern: "x" });
+        } catch (err) {
+            threw = (err.message || "").includes("Denied Access Error");
+        }
+        assertTrue(threw, "searchInFiles outside allowed paths must throw Denied Access Error");
+    });
+
+    // --- findFilesByPattern ---
+    runner.it('findFilesByPattern: base-name glob matches at any depth, sorted, relative', async () => {
+        const testDir = seedSearchDir();
+        try {
+            const result = await findFilesByPattern({ root: testDir, pattern: "*.js" });
+            assertEqual(result.matches, ["node_modules/pkg/c.js", "src/a.js"]);
+            assertTrue(!result.truncated);
+        } finally {
+            cleanupDir(testDir);
+        }
+    });
+
+    runner.it('findFilesByPattern: path patterns, ** across directories, excludedDirs', async () => {
+        const testDir = getTestDir("globPaths");
+        fs.mkdirSync(path.join(testDir, "src", "deep", "deeper"), { recursive: true });
+        fs.writeFileSync(path.join(testDir, "src", "x.ts"), "");
+        fs.writeFileSync(path.join(testDir, "src", "deep", "deeper", "y.ts"), "");
+        fs.writeFileSync(path.join(testDir, "src", "z.js"), "");
+        try {
+            const deep = await findFilesByPattern({ root: testDir, pattern: "src/**/*.ts" });
+            assertEqual(deep.matches, ["src/deep/deeper/y.ts", "src/x.ts"]);
+            const ex = await findFilesByPattern({ root: testDir, pattern: "**/*.ts", excludedDirs: ["deep"] });
+            assertEqual(ex.matches, ["src/x.ts"]);
+            const singleStar = await findFilesByPattern({ root: testDir, pattern: "src/*" });
+            assertEqual(singleStar.matches, ["src/x.ts", "src/z.js"]); // * matches one segment, never crosses "/"
+        } finally {
+            cleanupDir(testDir);
+        }
+    });
+
+    runner.it('findFilesByPattern: maxResults truncation flag', async () => {
+        const testDir = getTestDir("globCap");
+        fs.mkdirSync(testDir, { recursive: true });
+        for (let i = 0; i < 12; i += 1) fs.writeFileSync(path.join(testDir, `f${String(i).padStart(2, "0")}.txt`), "");
+        try {
+            const result = await findFilesByPattern({ root: testDir, pattern: "*.txt", maxResults: 5 });
+            assertEqual(result.matches.length, 5);
+            assertTrue(result.truncated === true);
+        } finally {
+            cleanupDir(testDir);
+        }
     });
 
 });

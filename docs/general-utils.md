@@ -12,14 +12,17 @@ npm run test-general-utils
 
 ### API Reference
 
-#### 1. `generateUuid(num)`
+#### 1. `generateUuid(num, algorithm)`
 
-Generates a pseudo-unique string identifier (UUID-like).
+Generates a unique string identifier (UUID-formatted).
 
 *   **Arguments:**
-    *   `num` (`number`, optional): The radix for the generated characters (default `16` for hexadecimal).
+    *   `num` (`number`, optional): The radix for the generated characters (default `16` for hexadecimal). **Applies only to `pseudo` mode.**
+    *   `algorithm` (`string`, optional): `"rfc4122"` (default) or `"pseudo"`.
+        *   `"rfc4122"` — cryptographically random UUIDv4 via `crypto.randomUUID()` (the `num` radix argument is ignored in this mode). Default since 4.0.0 — use this for anything needing real entropy (tokens, dedupe keys, security-adjacent IDs).
+        *   `"pseudo"` — the legacy time-seeded generator. Collision-prone (time seed + non-cryptographic `Math.random()`); kept only for consumers that explicitly depend on the old output shape or the configurable radix. Pass it explicitly.
 *   **Returns:**
-    *   `string`: A random alphanumeric string (e.g., `"a1b2c3d4-e5f6-7890-abcd-ef1234567890"`).
+    *   `string`: By default a spec-shaped UUIDv4 (e.g., `"e3b0c442-98fc-4a10-95b2-2b5a0e3c1f7d"`); in `"pseudo"` mode the legacy UUID-shaped alphanumeric string.
 *   **Throws:**
     *   None.
 
@@ -85,7 +88,8 @@ Generates a random integer within the range `[min, max)`.
     *   `min` (`number`, optional): The lower bound (inclusive). Default `0`.
     *   `max` (`number`, optional): The upper bound (exclusive). Default `10`. (If `max < min`, the bounds are swapped.)
 *   **Returns:**
-    *   `number`: A random integer in `[min, max)`. For example, `getRandomNumber(5, 10)` returns values from `5` to `9`.
+    *   `number`: A random integer in `[min, max)`. For example, `getRandomNumber(5, 10)` returns values from `5` to `9`. If `min === max`, returns `min`.
+*   **Entropy:** integer bounds draw from `crypto.randomInt` (CSPRNG); non-integer/non-finite input falls back to the legacy `Math.random` path with the same semantics (including `NaN` propagation).
 *   **Throws:**
     *   None.
 

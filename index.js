@@ -8,6 +8,9 @@ import getDateUtils from './date-utils.js';
 import getObjectArrayUtils from './objects-array-utils.js';
 import getStringUtils from './string-utils.js';
 import getUrlUtils from './url-utils.js';
+import getHashUtils from './hash-utils.js';
+import getNetworkUtils from './network-utils.js';
+import getGitUtils from './git-utils.js';
 // The MCP tool-descriptor layer now lives with the MCP server (moved out of the
 // repo root on 2026-12-14); re-exported here so the documented host contract
 // `import { getMcpTools } from 'mnm-node-utilities'` keeps working.
@@ -30,7 +33,7 @@ export default function getUtilities(config)  {
         ] 
     */
 
-    const { userAllowedPaths } = config;
+    const { userAllowedPaths, networkAllowedHosts } = config || {};
     const fileSystemUtils = getFileSystemUtils({userAllowedPaths});
     const dateUtils = getDateUtils();
     const stringUtils =  getStringUtils();
@@ -45,6 +48,9 @@ export default function getUtilities(config)  {
     const jsonUtils = getJsonUtils({ writeFileSync, fileExists, writeFile, readFile, mkdirSync });
     const nodeUtils = getNodeUtils({ checkDirPathPermissions, getUserAllowedPaths });
     const objectArrayUtils = getObjectArrayUtils({ toNormalString, objectToDotNotation });
+    const hashUtils = getHashUtils({ checkDirPathPermissions });
+    const networkUtils = getNetworkUtils({ networkAllowedHosts });
+    const gitUtils = getGitUtils({ checkDirPathPermissions });
 
 
     
@@ -58,6 +64,9 @@ export default function getUtilities(config)  {
         ...jsonUtils,
         ...nodeUtils,
         ...objectArrayUtils,
+        ...hashUtils,
+        ...networkUtils,
+        ...gitUtils,
     }
 
 }

@@ -83,3 +83,40 @@ Converts a string into `camelCase` or `PascalCase`.
     *   `string`: The camelCase string (e.g., `"helloWorld"` or `"HelloWorld"`).
 *   **Throws:**
     *   None.
+#### 7. `parseCsv(data, { delimiter, quote, escape, maxRows })`
+
+RFC-4180-style CSV parser — a spec-accurate state machine, zero dependencies.
+
+*   **Arguments:**
+    *   `data` (`string`): the CSV text.
+    *   `delimiter` (`string`, optional): field delimiter (default `","`).
+    *   `quote` (`string`, optional): quote character (default `"`).
+    *   `escape` (`string`, optional): escape character inside quoted fields (default `"` — the RFC doubling rule; a custom char like `\` escapes the quote and itself).
+    *   `maxRows` (`number`, optional): row cap, `0` = unlimited (default).
+*   **Returns:**
+    *   `{ rows: string[][], truncated: boolean }` — the header row is included when present; empty input yields `{ rows: [], truncated: false }`. A trailing final line break does NOT produce a phantom row. Quoted fields may contain delimiters, raw newlines (LF/CRLF), and escaped quotes; whitespace inside and outside quotes is preserved verbatim.
+*   **Throws:**
+    *   None.
+
+#### 8. `base64Encode(str, encoding)`
+
+Encodes text to base64.
+
+*   **Arguments:**
+    *   `str` (`string`): the text.
+    *   `encoding` (`string`, optional): input text encoding (default `"utf8"`).
+*   **Returns:**
+    *   `string`: the base64 digest.
+*   **Throws:**
+    *   None.
+
+#### 9. `base64Decode(str)`
+
+Decodes base64 to UTF-8 with **strict validation** — `Buffer.from` silently ignores garbage; this function rejects it instead of returning it mangled.
+
+*   **Arguments:**
+    *   `str` (`string`): base64 input (padding optional; unpadded lengths of `4n+1` are impossible and rejected; padding mid-string or more than two `=` is rejected; illegal characters rejected).
+*   **Returns:**
+    *   `string`: the decoded UTF-8 text.
+*   **Throws:**
+    *   `Error` (`Invalid base64 input`) on invalid input.

@@ -560,3 +560,62 @@ Asynchronously creates a directory path if it does not exist.
     *   `Promise<string>`: The created directory path, normalized to forward slashes (`/`).
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "write" permission.
+
+#### 44. `appendFile(filePath, data, options)`
+
+Asynchronously appends data to a file, creating it when missing (the write API's missing half — JSONL logs without read-modify-write).
+
+*   **Arguments:**
+    *   `filePath` (`string`): The file to append to.
+    *   `data` (`string`): The data to append.
+    *   `options` (`Object`, optional): `{ encoding }` (default `"utf8"`).
+*   **Returns:**
+    *   `Promise<Object>`: `{ result: boolean, status: "success" | "failed", message: string, reason? }`.
+*   **Throws:**
+    *   `Error` (`Denied Access Error`): if the path lacks "write" permission.
+
+#### 45. `appendFileSync(filePath, data, options)`
+
+Synchronous variant of `appendFile`; same contract. (`isSync` in the MCP catalog — never registered over the wire, where the async counterpart serves it.)
+
+#### 46. `searchInFiles({ path, pattern, filePattern, caseSensitive, contextLines, maxMatches, maxPerFile, excludedDirs, maxFileSizeBytes })`
+
+Regex search over a permission-gated directory tree ("r" permission on `path`). Zero-dependency (`RegExp` + `fs`).
+
+*   **Arguments (options object):**
+    *   `path` (`string`): root directory to search.
+    *   `pattern` (`string`): JavaScript regular expression, matched per line.
+    *   `filePattern` (`string`, optional): glob over **file base names** (subset below) — e.g. `"*.ts"`, `"**/*.test.js"` (the `**/` prefix is allowed but base names never contain `/`, so it is effectively `*.test.js`).
+    *   `caseSensitive` (`boolean`, optional): default `false`.
+    *   `contextLines` (`number`, optional): include `context` (before + the match + after) on each match. Default `0`.
+    *   `maxMatches` (`number`, optional): total cap, default `200`.
+    *   `maxPerFile` (`number`, optional): per-file cap, default `50`.
+    *   `excludedDirs` (`string[]`, optional): directory **names** skipped anywhere in the tree (e.g. `["node_modules", ".git"]`).
+    *   `maxFileSizeBytes` (`number`, optional): files larger than this are skipped (default `2,000,000`).
+*   **Returns:**
+    *   `Promise<{ matches: Array<{ file: string, line: number, text: string, context?: string[] }>, truncated: boolean, filesScanned: number, error?: string }>`
+    *   `file` is **relative to the searched root**, forward-slash separated. `truncated` is `true` when `maxMatches`/`maxPerFile` cut results. Binary files (NUL byte in content) are skipped. Invalid regex or a walk failure sets `error` instead of throwing (permission violations still throw `Denied Access Error`).
+
+#### 47. `findFilesByPattern({ root, pattern, excludedDirs, maxResults })`
+
+Glob file discovery ("r" permission on `root`).
+
+*   **Arguments (options object):**
+    *   `root` (`string`): directory to walk.
+    *   `pattern` (`string`): glob. Without `/` it matches **base names at any depth** (`"*.js"` finds `src/a.js`); with `/` it matches the root-relative path (`"src/**/*.ts"`).
+    *   `excludedDirs` (`string[]`, optional): directory names to skip anywhere.
+    *   `maxResults` (`number`, optional): cap, default `1000`.
+*   **Returns:**
+    *   `Promise<{ matches: string[], truncated: boolean, error?: string }>` — root-relative, forward-slash separated, **sorted** (deterministic).
+*   **Glob subset (shared with `searchInFiles` `filePattern`):** `*` matches within one path segment, `?` a single non-separator character, `**` across segments (`**/` also matches the root itself). Braces, character classes, and extended globs are **not** supported — every other character is literal. The matcher is hand-rolled and identical on every Node version (deliberately not `fs.globSync`, whose feature set changes across versions) so results are deterministic from Node 18 upward.
+
+#### Glob subset (shared)
+
+Documented once, referenced by both tools above:
+
+| Token | Matches |
+|---|---|
+| `*` | any run of characters except `/` |
+| `?` | a single character except `/` |
+| `**` | any characters including `/` (`**/name` searches every depth; `**/` matches the root) |
+| anything else | literal |

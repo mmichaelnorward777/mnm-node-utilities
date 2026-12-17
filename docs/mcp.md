@@ -4,18 +4,21 @@ This module provides a set of tools for use with the Model Context Protocol (MCP
 
 ## Overview
 
-The MCP Tools module exposes **111 unique utility functions** organized into 8 categories:
+The MCP Tools module exposes **121 unique utility functions** organized into categories (2026-12-16: hash, gated network fetch, read-only git, and fs search/glob/append added; `create-json-file-object` dropped — non-serializable over MCP):
 
 | Category | Count | Description |
 |----------|-------|-------------|
 | Date Utils | 27 | Date/time formatting, parsing, timezone conversion, and date range operations |
-| File System Utils | 43 | File/directory operations with permission-based access control |
-| General Utils | 10 | Common programming utilities (UUID generation, array processing, debouncing, etc.) |
-| JSON Utils | 2 | JSON parsing and file management |
+| File System Utils | 47 | File/directory operations with permission-based access control, incl. `append-file`, regex `search-in-files`, and glob `find-files-by-pattern` |
+| General Utils | 10 | Common programming utilities (UUID generation — crypto-random `rfc4122` by default —, array processing, debouncing, etc.) |
+| JSON Utils | 1 | `parse-validated-json` (the `createJsonFileObject` factory stays library-only — methods don't cross the MCP wire) |
 | Node Utils | 3 | Node.js process management and secure command execution |
 | Objects/Array Utils | 12 | Object manipulation, sorting, comparison, and filtering |
-| String Utils | 6 | String formatting, case conversion, and slug generation |
+| String Utils | 9 | String formatting, case conversion, CSV parsing, base64 |
 | URL Utils | 8 | URL parsing, construction, and query string manipulation |
+| Hash Utils | 2 | `hash-string` / `hash-file` (allowlisted algorithms, streaming) |
+| Network Utils | 1 | `fetch-url` — fail-closed host allowlist + SSRF controls (opt-in only) |
+| Git Utils | 1 | `git-read-only` — allowlisted read-only subcommands, shell-free |
 
 ## Using MCP Tools
 
@@ -47,11 +50,19 @@ node server.js --allowed-paths '[{"path":"F:/data/workspace","permissions":"rwd"
 Configuration (`--allowed-paths` inline JSON, `--config <file>`, or the
 `MNM_ALLOWED_PATHS` / `MNM_CONFIG` env vars), the toolset selector
 (`--toolset primary|all|<json-file>` / `MNM_TOOLSET`, default `primary` — a
-curated 33-tool agent set; `all` exposes the full 105-tool catalog), the isSync
-registration contract, and the security warning about the auto-safe-paths
-fallback are documented in [`mcp/README.md`](../mcp/README.md). A
+curated 37-tool agent set; `all` exposes the full 115-tool catalog), the isSync
+registration contract, and the **fail-closed boot** rule (the server refuses to
+start without explicit path grants unless `--allow-auto-paths` /
+`MNM_ALLOW_AUTO_PATHS=1` is passed — the auto-safe-paths fallback grants FULL
+`rwdx` and must be an operator decision) are documented in
+[`mcp/README.md`](../mcp/README.md). Network gating for `fetch-url`
+(`--allowed-hosts` / config `networkAllowedHosts` / `MNM_ALLOWED_HOSTS`,
+default deny) is documented in [`docs/network-utils.md`](network-utils.md). A
 tool-by-tool usage guide organized by what actually gets registered is in
-[`mcp/TOOLS.md`](../mcp/TOOLS.md).
+[`mcp/TOOLS.md`](../mcp/TOOLS.md), and container/systemd deployment posture
+(with the honest guardrail-vs-boundary framing) in
+[`mcp/DEPLOYMENT.md`](../mcp/DEPLOYMENT.md). The server caps tool-input size
+(`maxToolInputElements: 1000`) and shuts down gracefully on SIGINT/SIGTERM.
 
 The full descriptor catalog lives at
 [`mcp/tools/secondary-all-tools.js`](../mcp/tools/secondary-all-tools.js)
@@ -736,18 +747,63 @@ Constant object mapping file extensions to MIME types.
 - **Arguments:** None
 - **Returns:** `Object` - Map of extensions to MIME types
 
+### 44. `appendFile`
+
+Asynchronously appends data to a file (creates it when missing; JSONL-friendly).
+
+- **Tool Name:** `append-file`
+- **Arguments:**
+  - `path` (`string`): File path
+  - `content` (`string`): Data to append
+  - `encoding` (`string`, optional): File encoding (default: `'utf8'`)
+- **Returns:** `Object` - `{ result, status, message }`
+
+### 45. `appendFileSync`
+
+Synchronous variant of `appendFile` (`isSync` — not registered over MCP where the async counterpart serves it).
+
+### 46. `searchInFiles`
+
+Regex search over a permission-gated tree (`r` permission). Binary/oversized files skipped; caps reported via `truncated`.
+
+- **Tool Name:** `search-in-files`
+- **Arguments:**
+  - `path` (`string`): Root directory to search
+  - `pattern` (`string`): JavaScript regex matched per line
+  - `filePattern` (`string`, optional): Glob over file base names (subset: `* ? **`)
+  - `caseSensitive` (`boolean`, optional): default `false`
+  - `contextLines` (`number`, optional): context around each match (default `0`)
+  - `maxMatches` (`number`, optional): total cap (default `200`)
+  - `maxPerFile` (`number`, optional): per-file cap (default `50`)
+  - `excludedDirs` (`string[]`, optional): directory names to skip anywhere
+  - `maxFileSizeBytes` (`number`, optional): size skip threshold (default `2000000`)
+- **Returns:** `Object` - `{ matches: [{ file, line, text, context? }], truncated, filesScanned, error? }`
+
+### 47. `findFilesByPattern`
+
+Glob discovery over a permission-gated tree (documented subset: `*`, `?`, `**`; deterministic hand-rolled matcher).
+
+- **Tool Name:** `find-files-by-pattern`
+- **Arguments:**
+  - `root` (`string`): Root directory
+  - `pattern` (`string`): Glob (base-name at any depth without `/`, relative-path match with `/`)
+  - `excludedDirs` (`string[]`, optional): directory names to skip
+  - `maxResults` (`number`, optional): cap (default `1000`)
+- **Returns:** `Object` - `{ matches: string[], truncated, error? }`
+
 ---
 
 ## General Utils
 
 ### 1. `generateUuid`
 
-Generates a pseudo-unique string identifier (UUID-like).
+Generates a unique string identifier (UUID-formatted).
 
 - **Tool Name:** `generate-uuid`
 - **Arguments:**
-  - `radix` (`number`, optional): Radix for characters (default: `16`)
-- **Returns:** `string` - Pseudo-unique identifier
+  - `radix` (`number`, optional): Radix for characters, `pseudo` mode only (default: `16`)
+  - `algorithm` (`"pseudo" | "rfc4122"`, optional): `rfc4122` (default since 4.0.0, crypto-random UUIDv4) or `pseudo` (legacy time-seeded, collision-prone)
+- **Returns:** `string` - Unique identifier
 
 ### 2. `slowDown`
 
@@ -882,15 +938,13 @@ Attempts to parse a string as JSON, returns original input if parsing fails.
   - `input` (`string`): String to parse
 - **Returns:** `any` - Parsed JSON or original input
 
-### 2. `createJsonFileObject`
+### 2. `createJsonFileObject` — **no longer an MCP tool**
 
-Creates a JSON file manager for storing and retrieving data.
-
-- **Tool Name:** `create-json-file-object`
-- **Arguments:**
-  - `path` (`string`): Directory path for JSON file
-  - `fileName` (`string`): Name of JSON file
-- **Returns:** `Object` - JSON file manager with `getSavedData`, `addData`, `clearData` methods
+Removed from the tool catalog on 2026-12-16: over MCP it returned
+method-bearing objects (`getSavedData`/`addData`/`clearData`) that don't
+serialize — effectively non-callable remotely. The library-level factory
+remains available to in-process hosts (see
+[`docs/json-utils.md`](json-utils.md)).
 
 ---
 
@@ -1076,9 +1130,101 @@ Converts a string to camelCase.
 - **Tool Name:** `to-camel-case`
 - **Arguments:**
   - `str` (`string`): Input string
-  - `url` (`boolean`, optional): Use hyphen separator
-  - `initialCap` (`boolean`, optional): First letter capitalized (PascalCase)
+  - `url` (`boolean`, optional): Use hyphens as separators
+  - `initialCap` (`boolean`, optional): Capitalize first letter
 - **Returns:** `string` - camelCase string
+
+### 7. `parseCsv`
+
+RFC-4180 CSV parser (quoted delimiters/newlines, doubled-quote escapes, CRLF).
+
+- **Tool Name:** `parse-csv`
+- **Arguments:**
+  - `data` (`string`): CSV text
+  - `delimiter` (`string`, optional): default `,`
+  - `quote` (`string`, optional): default `"`
+  - `escape` (`string`, optional): default `"` (RFC doubling)
+  - `maxRows` (`number`, optional): cap, 0 = unlimited
+- **Returns:** `Object` - `{ rows: string[][], truncated }`
+
+### 8. `base64Encode`
+
+Encodes a string to base64.
+
+- **Tool Name:** `base64-encode`
+- **Arguments:**
+  - `str` (`string`): Text to encode
+  - `encoding` (`string`, optional): input text encoding (default `utf8`)
+- **Returns:** `string` - base64
+
+### 9. `base64Decode`
+
+Decodes base64 with strict validation (illegal characters, mid-string padding, impossible lengths rejected).
+
+- **Tool Name:** `base64-decode`
+- **Arguments:**
+  - `str` (`string`): base64 input
+- **Returns:** `string` - Decoded UTF-8 text
+
+---
+
+## Hash Utils
+
+### 1. `hashString`
+
+Cryptographic hash of a UTF-8 string; algorithm allowlist: `sha256` (default), `sha512`, `sha1`, `md5`.
+
+- **Tool Name:** `hash-string`
+- **Arguments:**
+  - `data` (`string`): Text to hash
+  - `algorithm` (`string`, optional): allowlisted algorithm
+  - `outputEncoding` (`string`, optional): `hex` (default) or `base64`
+- **Returns:** `string` - Hex or base64 digest
+
+### 2. `hashFile`
+
+Cryptographic hash of a file, streamed (requires `r` permission).
+
+- **Tool Name:** `hash-file`
+- **Arguments:**
+  - `path` (`string`): File to hash
+  - `algorithm` (`string`, optional): allowlisted algorithm
+  - `outputEncoding` (`string`, optional): `hex` (default) or `base64`
+- **Returns:** `string` - Hex or base64 digest
+
+---
+
+## Network Utils
+
+### 1. `fetchUrl`
+
+Fail-closed HTTP GET/HEAD gated by `networkAllowedHosts` (exact / `*.wildcard` / `host:port` / IP-literal entries), http(s) scheme only, private/loopback/link-local resolved addresses rejected (SSRF), redirects re-validated per hop, streamed body capped at `maxBytes`; text bodies only. NOT part of the default `primary` toolset — opt in deliberately, and see [`network-utils.md`](network-utils.md) for the DNS-rebinding caveat.
+
+- **Tool Name:** `fetch-url`
+- **Arguments:**
+  - `url` (`string`): Absolute http(s) URL
+  - `method` (`"GET" | "HEAD"`, optional)
+  - `headers` (`Object`, optional): request headers
+  - `timeoutMs` (`number`, optional): default `15000`
+  - `maxBytes` (`number`, optional): default `5000000`
+  - `maxRedirects` (`number`, optional): default `5`
+- **Returns:** `Object` - `{ ok, status, statusText, headers, contentType, body, binary, bytes, truncated, finalUrl, message? }`
+
+---
+
+## Git Utils
+
+### 1. `gitReadOnly`
+
+Allowlisted read-only git (`status`, `log`, `diff`, `show`, `blame`, `ls-files`, `rev-parse`, `describe`): shell-free spawn in an `r`-granted cwd, pagers/ext-transport disabled, config-injection arguments (`-c`, `--git-dir`, `--output`, ...) blocked, ambient `GIT_*` env stripped. `git` stays banned in `run-system-command`. See [`git-utils.md`](git-utils.md).
+
+- **Tool Name:** `git-read-only`
+- **Arguments:**
+  - `cwd` (`string`): Repository path — requires `r` permission
+  - `subcommand` (`string`): one of the allowlist (z.enum — invalid values rejected at the schema)
+  - `args` (`string[]`, optional): post-subcommand arguments
+  - `timeoutMs` (`number`, optional): default `30000`
+- **Returns:** `Object` - `{ statusOk, exitCode, message, stdout, stderr, truncated }`
 
 ---
 

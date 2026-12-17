@@ -129,6 +129,35 @@ runner.describe('Node Utils', () => {
         }
     });
 
+    runner.it('runSystemCommand: blocks banned override flags in value-attached forms', async () => {
+        // `--prefix=x` / `-t=y` (npm/pip value-attached syntax) must hit the
+        // same filter as the bare flag — regression for the whole-token bypass.
+        const variants = [
+            'npm install --prefix=./elsewhere',
+            'npm install --global=1',
+            'pip install -t=y some-package',
+            'pip install --root=/elsewhere some-package',
+            'npm install -g=some-package'
+        ];
+
+        for (const command of variants) {
+            const result = await runSystemCommand(command, TEST_BASE_DIR);
+            assertFalse(result.statusOk === true, `"${command}" must be blocked`);
+            assertTrue(
+                (result.message || '').includes('override flag'),
+                `"${command}" must hit the override-flag filter, got: ${JSON.stringify(result)}`
+            );
+        }
+    });
+
+    runner.it('runSystemCommand: still blocks bare banned override flags', async () => {
+        for (const command of ['npm install --prefix ./elsewhere', 'npm install -g', 'pip install -t lib pkg']) {
+            const result = await runSystemCommand(command, TEST_BASE_DIR);
+            assertFalse(result.statusOk === true, `"${command}" must be blocked`);
+            assertTrue((result.message || '').includes('override flag'), `"${command}" must hit the override-flag filter, got: ${JSON.stringify(result)}`);
+        }
+    });
+
     runner.it('runSystemCommand: handles invalid command', async () => {
         const command = os.platform() === 'win32' ? 'nonexistentcommand12345' : 'nonexistentcommand12345';
         

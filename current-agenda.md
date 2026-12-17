@@ -15,79 +15,111 @@
 | Path | Purpose |
 |---|---|
 | `index.js` | Entry: default `getUtilities(config)` factory (wires all modules), named exports `getMcpTools`, `initializeCallbackRegistry`. `config.userAllowedPaths` drives fs permissions. |
-| `file-system-utils.js` | Permission-enforced `fs`/`path` wrapper. Builds the `userFileSystemPermissions` Map from `userAllowedPaths` ("rwdx" letters). Bulk ops, MIME table, `createDirPath`. Throws `Denied Access Error` on violation. |
-| `general-utils.js` | `generateUuid`, `waitForCondition` (bounded, async-cond aware), `moderator`, `slowDown`, `enumerate`, `getRandomNumber` (`[min,max)`), `replaceWithForwardSlash`, `debounce`, `getNumericValue`, `getValidatedStringValue`. |
+| `file-system-utils.js` | Permission-enforced `fs`/`path` wrapper. Builds the `userFileSystemPermissions` Map from `userAllowedPaths` ("rwdx" letters). Bulk ops, MIME table, `createDirPath`, `appendFile`/`appendFileSync`, `searchInFiles` (regex over gated tree), `findFilesByPattern` (deterministic hand-rolled glob `*? **`, no braces). Throws `Denied Access Error` on violation. |
+| `general-utils.js` | `generateUuid(radix, algorithm)` (`"rfc4122"` default via `crypto.randomUUID()`; `"pseudo"` legacy opt-in), `waitForCondition` (bounded, async-cond aware), `moderator`, `slowDown`, `enumerate`, `getRandomNumber` (`[min,max)`, `crypto.randomInt` for integer bounds), `replaceWithForwardSlash`, `debounce`, `getNumericValue`, `getValidatedStringValue`. |
 | `date-utils.js` | Dates/times: parsing (`getDateTimeObject`), `dateTimeObject`, elapsed, timezone offsets & business-TZ helpers, `createTzScheduleObject`, month/date-range generators. |
-| `string-utils.js` | `toUrl`, `toCapitalize` (lowercases rest), `toCapitalizeAll`, `toNormalString`, `getInitials`, `toCamelCase`. |
+| `string-utils.js` | `toUrl`, `toCapitalize` (lowercases rest), `toCapitalizeAll`, `toNormalString`, `getInitials`, `toCamelCase`, `parseCsv` (RFC-4180 state machine → `{rows,truncated}`), `base64Encode`/`base64Decode` (strict validation). |
 | `url-utils.js` | `urlConstructor`, `objectToQueryString`/`queryStringToObject` (bracket syntax), `urlToQueryStringObject`, `objectToDotNotation`/`dotNotationToObject`, `getDomain`, `checkSubDomain`. |
 | `json-utils.js` | `parseValidatedJSON`; `createJsonFileObject` → `JsonFile` (`getSavedData`/`addData`/`clearData`). |
 | `objects-array-utils.js` | `getValidatedPropValues`, `isObjectInArray`/`isObjectUnique`, `getAllObjectKeys`, sorts, `objectToString`, `filterUnlistedObjects`, `shuffleArr`, `objectCompare`, `assignProps`, `deepMerge`. |
-| `node-utils.js` | `spawnOnChildProcess` (fork + execute-permission), `getAppDataDirPath` (APPDATA on win), `runSystemCommand` (realpath + permission gate, chain/binary/flag/bounds filters, **character whitelist**, env stripped to PATH, 90s timeout). |
-| `mcp/tools/secondary-all-tools.js` | The full MCP tool-descriptor catalog: `getMcpTools(z, utils)` → 116 descriptors `{urlName,title,description,inputSchema,outputSchema,metadata.group,handler,isSync?}`. **Host injects zod as `z`.** Moved here from root `tools.js` (2026-12-14); `index.js` still re-exports it as `getMcpTools`. Schemas = published intent. |
-| `mcp/tools/primary-reduced.js` | `PRIMARY_TOOL_NAMES` — the curated 33-tool DEFAULT toolset for the server (see 2026-12-14 "latest" log entry for selection rationale). Editable. |
-| `callbacks-registry.js` | `initializeCallbackRegistry(utils, mcpTools, z)`: adds 5 registry tools (register/get/remove/list/clear) + rewires `moderator`/`debounce`/`waitForCondition` to callback IDs. |
+| `node-utils.js` | `spawnOnChildProcess` (fork + execute-permission; **demoted from the default MCP toolset 2026-12-16**), `getAppDataDirPath` (APPDATA on win), `runSystemCommand` (realpath + permission gate, chain/binary/flag/bounds filters — binary names normalized to bare lowercase basename w/ `.exe|cmd|bat|com` stripped, override flags banned bare **and** value-attached `--flag=x`, **character whitelist**, env stripped to PATH, 90s timeout). |
+| `hash-utils.js` | `hashString` / `hashFile` (streaming, `r`-gated). Algorithms = explicit allowlist `sha256|sha512|sha1|md5`; output `hex|base64`. |
+| `network-utils.js` | `fetchUrl` — **fail-closed** `networkAllowedHosts` gate + SSRF controls (scheme http(s), GET/HEAD, resolved-address check unless IP-literal/`localhost` grant, per-hop redirect re-validation, `maxBytes`/`timeoutMs`/`maxRedirects`). DNS-rebinding TOCTOU documented. Zero-dep global `fetch`. |
+| `git-utils.js` | `gitReadOnly(cwd, subcommand, args, {timeoutMs})` — read-only git: subcommand allowlist (`status/log/diff/show/blame/ls-files/rev-parse/describe`), forced no-pager flags, argument blacklist incl. value forms, `GIT_*` env rebuilt from scratch (`GIT_CONFIG_GLOBAL`→`/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), shell-free spawn, output cap + kill. Blocked vectors resolve `statusOk:false` (never throws); `git` stays banned in `runSystemCommand`. |
+| `mcp/tools/secondary-all-tools.js` | The full MCP tool-descriptor catalog: `getMcpTools(z, utils)` → **119 descriptors** `{urlName,title,description,inputSchema,outputSchema,metadata.group,handler,isSync?}` (12 `isSync`). **Host injects zod as `z`.** Moved here from root `tools.js` (2026-12-14); `index.js` still re-exports it as `getMcpTools`. `create-json-file-object` removed 2026-12-16 (methods don't cross the MCP wire). Schemas = published intent. |
+| `mcp/tools/primary-reduced.js` | `PRIMARY_TOOL_NAMES` — the curated **37-tool** DEFAULT toolset (extended + spawn demoted 2026-12-16; rationale in comments). Editable. |
+| `callbacks-registry.js` | `initializeCallbackRegistry(utils, mcpTools, z)`: adds **8** tools — 5 registry (`register-callback`/`get-`/`remove-`/`list-`/`clear-`) + callback-id `moderator`/`debounce`/`waitForCondition` (raw-function catalog entries removed 2026-12-16). |
 | `helpers/error-handler.js` | Trivial `JSON.stringify` error wrapper. |
 | `helpers/get-safe-writable-paths.js` | Auto-detects safe writable paths (home, appdata, secondary drives, volumes) — used when `userAllowedPaths` is empty; results get `rwdx`. |
 | `docs/*.md` | Per-module API docs; `docs/mcp.md` = MCP tool catalog + host contract. `README.md` mirrors module docs. |
-| `mcp/TOOLS.md` | Tool-by-tool usage guide for the server: the 33 primary tools (args + returns + permission needs), what `--toolset all` adds, custom toolset files, urlName discovery snippet. |
-| `test/` | Per-suite scripts using `test/test-runner.js`; run via `npm run test-date|test-file-system|test-general-utils|test-json-utils|test-node-utils|test-objects-array-utils|test-string-utils|test-url-utils`. Scratch dirs under `test/sample-directory/`. |
+| `mcp/TOOLS.md` | Tool-by-tool usage guide for the server: the 37 primary tools (args + returns + permission needs), what `--toolset all` adds (78 tools), the network gate, custom toolset files, urlName discovery snippet. |
+| `test/` | Per-suite scripts using `test/test-runner.js`; run via `npm run test-date|test-file-system|test-general-utils|test-json-utils|test-node-utils|test-objects-array-utils|test-string-utils|test-url-utils|test-hash-utils|test-git-utils|test-network-utils`. Scratch dirs under `test/sample-directory/`. |
 | `development/` | **Unused WIP** (its README says so): `classes/event`, `classes/process`, `miscs/get-geo-tz.js` — needs external deps (luxon, geo-tz, Playwright), broken imports. Out of scope. |
 | `node-utils-old.js` | Archived predecessor, not imported. |
 | `current-agenda.md` | This file — session state, rules, map, log. |
-| `mcp/` | Standalone stdio MCP server (`server.js`) hosting `../index.js` + `./tools/secondary-all-tools.js` — transport/registration/config only, zero tool-logic duplication. Allowed paths via `--allowed-paths`/`--config <json-file>`/`MNM_ALLOWED_PATHS`/`MNM_CONFIG` (that precedence; file = bare array or `{userAllowedPaths:[...]}`, parsed as data). Toolset via `--toolset primary|all|<json>`/`MNM_TOOLSET` (default `primary` = 33 tools; `all` = 105). Owns `@modelcontextprotocol/sdk` + `zod` in `mcp/package.json` (root stays dependency-free; root `files` allowlist excludes the server but ships `mcp/tools/secondary-all-tools.js`). `npm test` (from `mcp/`) runs the end-to-end stdio smoke test. See `mcp/README.md`. |
+| `mcp/` | Standalone stdio MCP server (`server.js`) hosting `../index.js` + `./tools/secondary-all-tools.js` — transport/registration/config only, zero tool-logic duplication. Allowed paths via `--allowed-paths`/`--config <json-file>`/`MNM_ALLOWED_PATHS`/`MNM_CONFIG` (that precedence; file = bare array or `{userAllowedPaths, networkAllowedHosts}`, parsed as data). **Fail-closed boot (4.0.0):** with no path grant the server exits 1 unless `--allow-auto-paths`/`MNM_ALLOW_AUTO_PATHS=1`. Network grants (`fetch-url`): `--allowed-hosts`/config `networkAllowedHosts`/`MNM_ALLOWED_HOSTS`. Toolset via `--toolset primary|all|<json>`/`MNM_TOOLSET` (default `primary` = **37** tools; `all` = **115** = 119 catalog − 12 `isSync` + 8 registry). `maxToolInputElements: 1000`; graceful SIGINT/SIGTERM shutdown. Owns `@modelcontextprotocol/sdk` + `zod` in `mcp/package.json` (root stays dependency-free; root `files` allowlist excludes the server but ships `mcp/tools/secondary-all-tools.js`). `npm test` (from `mcp/`) runs the end-to-end stdio smoke test (**67 checks** incl. toolset modes, input-size guard, fetch gating vs a loopback server, config channels; shutdown asserts on Linux only). See `mcp/README.md`. |
+| `mcp/Dockerfile` + `mcp/DEPLOYMENT.md` | Hardened non-root container (build + boot verified with Docker 2026-12-16) + deployment guide: container/systemd posture, read-only mounts, and the honest guardrail-vs-boundary framing (OS isolation is the security boundary). `.dockerignore` at repo root. |
+| `.github/workflows/ci.yml` + `.github/dependabot.yml` | CI (authored locally 2026-12-16; **activates when the user pushes**): matrix `windows-latest`+`ubuntu-latest` × Node 20/22/24 all 11 library suites; `mcp/` smoke on 22/24. First real coverage of the Unix `spawn(cmd,args)` no-shell branch, `/dev/null` gitconfig trick, SIGINT shutdown check. Dependabot: npm, both package locations. |
 
 ## Pending / Next Missions
 
-### 1. (PENDING) — Housekeeping from the 2026-12-14 audit + mcp rounds
-- The audit round was committed as `ce1310a "current working state"`; the **mcp round (this session) is uncommitted** → suggest `/review uncommitted`, then let the user commit.
-- Consider `package.json` version bump (e.g. 3.3.0 — intentional behavior changes: `getRandomNumber` range, bulk-delete `recursive` defaults, `getAppDataDirPath` on Windows, `urlToQueryStringObject` MCP outputSchema now `{ result: Object|null }`, banned-binary matching now normalized basename/case/`.exe`-style extension — see 2026-12-14 "later" log entries). NOTE: the 2026-12-14 (latest) round **moved `tools.js` → `mcp/tools/secondary-all-tools.js`** and switched the server default to the 33-tool primary set; `index.js` still re-exports `getMcpTools` so package-level imports are unaffected, but anyone deep-importing the old path breaks → lean **4.0.0** unless deep imports are declared internal.
-- **(NEW, discovered 2026-12-14) `runSystemCommand` `BANNED_FLAGS` value-form bypass** — `BANNED_FLAGS.has(arg)` compares whole tokens, so `--prefix=./elsewhere` / `-t path` with the value attached (npm's `--prefix=x` form) are not caught even though bare `--prefix` is. Same class as the fixed `.exe` ban bypass. **Scheduled as mission 2a below.**
+### 1. (PENDING) — Housekeeping: review + commit + CI activation
+- **Two uncommitted waves**: the 2026-12-16 production-hardening + capability batch (all missions below completed then) and the 2026-12-17 docs-completion continuation. → suggest `/review uncommitted`, then let the user commit.
+- Version bump **done**: root `package.json` = **4.0.0** (set 2026-12-16). Breaking changes worth stating in commit/release notes: MCP server **fail-closed boot** (auto-safe-paths fallback now opt-in via `--allow-auto-paths` / `MNM_ALLOW_AUTO_PATHS=1`), `spawn-on-child-process` demoted out of the default toolset, `create-json-file-object` removed from the MCP catalog (library-level factory unchanged), **`generateUuid`/`generate-uuid` default algorithm flipped `pseudo` → `rfc4122`** (crypto-random UUIDv4 is now the default; the collision-prone legacy generator stays available as `generateUuid(16, "pseudo")` / explicit `algorithm: "pseudo"`), plus the 2026-12-14 behavior fixes (`getRandomNumber` range, bulk-delete `recursive` defaults, `getAppDataDirPath` APPDATA, `urlToQueryStringObject` output shape, banned-binary/flag normalization). Remaining library signature change: `generateUuid`'s second parameter is new and optional — callers who want old output must pass `"pseudo"` explicitly.
+- After commit: **user pushes** so `.github/workflows/ci.yml` activates. First real run of the Unix `spawn(cmd,args)` no-shell branch, the `/dev/null` gitconfig trick, and the SIGINT shutdown assertion — check the ubuntu `mcp-server` job for "graceful shutdown" PASSING (not skipped) on that first run.
 
-### 2. (PENDING — production-hardening batch, scoped 2026-12-14 end-of-day)
+### 2. (DONE 2026-12-16/17 — production-hardening batch; details in the 2026-12-17 log entry)
+- ✅ 2a `BANNED_FLAGS` value-form fix — flag name checked before `=`; `--prefix=./x` / `-t=y` rejected like bare forms; node suite extended.
+- ✅ 2b `maxToolInputElements: 1000` passed to `new McpServer`; smoke asserts an oversized `tools/call` argument structure is rejected (InvalidParams) and the server survives.
+- ✅ 2c Graceful shutdown on SIGINT/SIGTERM (close → exit 0; double-signal exits fast); smoke asserts it on ubuntu (skipped on win32 where external signals aren't deliverable to the spawned child).
+- ✅ 2d `.github/workflows/ci.yml` + `.github/dependabot.yml` authored locally — windows+ubuntu matrix, Node 20/22/24 all 11 suites, mcp smoke on 22/24, dependabot for both package locations.
+- ✅ 2e **Decision (b)**: `spawn-on-child-process` demoted to opt-in (removed from `PRIMARY_TOOL_NAMES`, rationale comment; still available via `--toolset all`/custom files).
+- ✅ 2f **Decision (b)**: fail-closed boot + `--allow-auto-paths`/`MNM_ALLOW_AUTO_PATHS=1` opt-in flag; smoke + docs updated.
+- ✅ 2g `mcp/Dockerfile` **built and boot-verified with real Docker** (non-root user, fail-closed boot check, help/ready checks) + `mcp/DEPLOYMENT.md` (container/systemd posture, honest guardrail-vs-boundary framing) + root `.dockerignore`.
+- 🔴 **2h — THE ONLY REMAINING DEFERRED ITEM (user decision)**: HTTP/streamable transport + bearer auth for remote/shared deployment. Only if the user wants it; loopback-only verification possible here. Do not start without a go.
 
-Ordered; each item = goal + design + verification. Items marked 🔴 need a user decision FIRST.
+### 3. (DONE 2026-12-16 — capability additions, all shipped)
+- ✅ 4a `search-in-files`, 4b `find-files-by-pattern`, 4c `append-file` (+`append-file-sync` twin) in `file-system-utils.js`; ✅ 4d entropy hardening (`generateUuid` `rfc4122` opt-in param, `crypto.randomInt` in `getRandomNumber`); ✅ 4e `hash-utils.js` (`hash-string`/`hash-file`); ✅ 4f `parse-csv` + `base64-encode/decode` in `string-utils.js`; ✅ 4g `network-utils.js` gated `fetch-url` (`--allowed-hosts` channels, per-hop SSRF checks, DNS-rebinding caveat documented). Workflow completed per mission: catalog descriptor → primary membership decided (`append-file`, `search-in-files`, `find-files-by-pattern`, `hash-file`, `git-read-only` IN; `fetch-url`/`hash-string` secondary) → docs + smoke updated (67 checks).
 
-- **2a. `--prefix=` value-form fix** — `BANNED_FLAGS.has(arg.split("=")[0])` (full analysis in mission #1 bullet). Verify: `node-utils` suite green + new tests for `--prefix=x` / `-t=y` rejection, bare forms still rejected.
-- **2b. `maxToolInputElements` limit** — pass explicit limit to `new McpServer({...})` (start ~1000 elements); verify: smoke asserts an oversized `tools/call` argument structure is rejected with InvalidParams and the server survives.
-- **2c. Graceful shutdown** — `process.on("SIGINT"/"SIGTERM")` → close server/transport → exit 0; double-signal = exit fast. Verify: spawn, signal, assert clean exit code + no stack noise.
-- **2d. CI workflow (author locally; user pushes to activate)** — GitHub Actions matrix `windows-latest` + `ubuntu-latest`: root `npm ci` + all 8 suites; `cd mcp && npm ci` + smoke. This is the FIRST real coverage of the Unix `spawn(cmd, args)` no-shell branch in node-utils. File: `.github/workflows/ci.yml` + `.github/dependabot.yml` (npm, both package locations).
-- **2e. 🔴 `spawn-on-child-process` decision** — (a) keep primary + rework with tracked children/status/kill, (b) demote to opt-in toolset profile, (c) remove from catalog. Assistant lean: (b). Implementation follows the answer; smoke/docs updated accordingly.
-- **2f. 🔴 Auto-safe-paths fallback decision** — (a) keep warn-and-serve, (b) fail boot unless `--allow-auto-paths`. Assistant lean: (b) — matches the repo's fail-closed posture. Implementation: flag + env twin + smoke + docs.
-- **2g. Deploy docs** — `mcp/DEPLOYMENT.md`: container pattern (non-root user, read-only rootfs where possible, volumes mounted only at granted paths), systemd unit example, and the honest framing that OS-level isolation is the actual security boundary (permissions = guardrails). Dockerfile authorable here; building it requires docker availability — check before promising a verified build.
-- **2h. (deferred, separate project) 🔴 HTTP/streamable transport + bearer auth** — only if user wants remote/shared deployment. Loopback-only verification possible here.
+### 4. (DONE 2026-12-16 — read-only git tool)
+- ✅ `git-utils.js` shipped exactly per mission: subcommand allowlist (`status/log/diff/show/blame/ls-files/rev-parse/describe`, also as `z.enum` schema layer), forced `--no-pager`/config-nulling flags (NOT `-c diff.external=` — empty value *enables* ext-diff; removed after live verification), argument blacklist incl. value forms, rebuilt env (`GIT_CONFIG_GLOBAL=/dev/null` — works on both platforms — `GIT_CONFIG_NOSYSTEM=1`, all ambient `GIT_*` stripped), shell-free spawn, output cap + timeout kill. Regression suite (14 tests) covers the blocked/allowed vectors from the mission; included in the CI matrix.
 
-> User note (2026-12-14 end-of-day): this IS the production-grade roadmap from the "is this production-grade?" assessment — do not drop items when reordering; 2d's CI matrix doubles as the first real Unix-branch test coverage.
-
-### 3. (PENDING, user-requested 2026-12-14) — Capability additions to the tool catalog
-
-Survivors of the "what does an agent whose only world-access is this server need" filter (things rich-harness agents like Kilo already have natively were rejected — every tool costs client context). All zero-npm-dependency. Workflow for each: descriptor in `mcp/tools/secondary-all-tools.js` → decide primary membership in `mcp/tools/primary-reduced.js` → docs + smoke (the smoke test pins the default set to the array, so it stays honest automatically).
-
-- **4a. `search-in-files`** — THE gap: minimal clients can't search content through the server at all today. Goal: regex search over a permission-gated tree. Constraints: zero-dep (`RegExp` + `fs`), `r` permission, bounded output. Design: `{ path, pattern, filePattern?, caseSensitive?, contextLines?, maxMatches?=200, maxPerFile?=50 }` → `{ matches: [{ file, line, text, context? }], truncated }`. Verify: new unit tests + smoke call with an over-cap match set asserting `truncated:true` and the caps.
-- **4b. `find-files-by-pattern`** — glob discovery (`**/*.js`). Design: `{ root, pattern, excludedDirs? }`; Node ≥22 `fs.globSync` when present, regex-translation fallback for the library's Node-18 floor. Verify: unit tests (star/doublestar/brace-free subset documented) + smoke.
-- **4c. `append-file`** — fills the write-API hole (overwrite-only today). Design: mirrors `writeFile` shape + `w` gate; JSONL-friendly. Verify: unit + smoke round-trip (write → append → read).
-- **4d. Entropy hardening (correctness, not new tools)** — `generateUuid` gains an `rfc4122` mode via `crypto.randomUUID()` (decide: new default vs opt-in param — lean new param to avoid breaking existing consumers; document the pseudo default); `getRandomNumber` gains crypto path (`crypto.randomInt`). Verify: v4 shape/format tests; range tests unchanged.
-- **4e. `hash-string` / `hash-file`** — uncomputable-by-LLM work; download verification/dedupe. Design: `algorithm` restricted to an explicit allowlist (`sha256`, `sha512`, `sha1`, `md5` — not `crypto.getHashes()` wholesale); `hash-file` is `r`-gated, streams the file. Verify: known-vector tests (sha256 of "abc" etc.).
-- **4f. `parse-csv` + `base64-encode/decode` (pipeline niche)** — deterministic work agents fumble; justified by the server's data-pipeline use, not general-purpose. CSV: `{ data, delimiter?, quote?, escape?, maxRows? }` → rows; must handle quoted delimiters/newlines (spec-accurate state machine, no deps). Verify: RFC-4180 cases.
-- **4g. `fetch-url` with `networkAllowedHosts` — the strategic one, deserves its own design pass.** Goal: extend the permission thesis to the network (the library's whole point); zero-dep via global `fetch`. Design must be fail-closed: allowlist config channel mirroring `userAllowedPaths` (`--allowed-hosts`/`--config` extension / env), **SSRF controls = default-deny localhost/private/link-local ranges, scheme http(s) only, `maxBytes` stream cap, `timeoutMs`, redirect re-validation per hop**, documented DNS-rebinding caveat (pre-resolution check; state the limit honestly). Primary membership: only if the gate ships; never unrestricted. Verify: smoke against a loopback test server asserting allow/deny + redirect-escape rejection.
-
-### 4. (PENDING, user-requested 2026-12-14) — Read-only git tool (allowlisted subcommands + hard filters)
-
-Goal: agents get repo visibility (`status`/`log`/`diff`/`show`) through the server WITHOUT the git write vectors — `runSystemCommand` keeps `git` banned; this is a separate, narrower execution path.
-
-- Design: new module `git-utils.js` (wired via `index.js`, its own doc file) exposing `gitReadOnly({ cwd, subcommand, args })`; `spawn("git", [...forcedFlags, subcommand, ...args])` **without a shell** (no metacharacter surface by construction), `cwd` requires `r` permission.
-- Subcommand allowlist (hard, post-normalization): `status, log, diff, show, blame, ls-files, rev-parse, describe` — everything else rejected.
-- Forced flags/prefix: `--no-pager -c core.pager=cat --no-ext-diff --no-textconv -c protocol.ext.allow=never`.
-- Argument blacklist: `-c`, `--exec-path`, `--git-dir`, `--work-tree`, `--namespace`, `--super-prefix`, `--config*`, `--output*`, `-P/--pickaxe-regex` is fine but `--output=` forms caught.
-- Environment: strip all `GIT_*`; set `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` to null-device values so user/system gitconfig can't inject pagers/external diffs/helpers; pass only `PATH` (+`HOME` only if proven inert).
-- Verify (regression suite): blocked-vector tests — `commit`, `log --output=evil.txt`, `-c core.pager=<cmd>`, `--git-dir=`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` env attempt; allowed-vector tests — `status`, short `log`, `diff HEAD`, `show HEAD:README.md`. Must run in the 2d CI matrix (git available on both runners; this is another Unix-branch coverage point).
-
-### 5. (PENDING) — Optional
-
+### 5. (PENDING, optional)
 - Interactive pass with `npx @modelcontextprotocol/inspector node mcp/server.js` (automated stdio smoke covers the same protocol surface; this is for eyeballing).
 
 ---
 
 ## SESSION LOG (append new dated entries at the TOP; never delete history)
+
+### 2026-12-17 (later) — `generateUuid` default flipped `pseudo` → `rfc4122`
+**Accomplished**
+- User decision after reviewing the entropy discussion ("remove the weak one… or flip it") — chose the **flip** over removal so legacy output stays reachable via explicit `algorithm: "pseudo"` (removal would strand anyone depending on the configurable radix; rfc4122 ignores radix).
+- `general-utils.js`: `generateUuid(num = 16, algorithm = "rfc4122")` — no-arg calls now return a real `crypto.randomUUID()` v4; `"pseudo"` mode now strictly opt-in.
+- MCP descriptor `generate-uuid`: schema `.default("rfc4122")` + description updated (the descriptor's zod default previously pinned `"pseudo"`, so flipping the library alone would NOT have flipped the tool).
+- Tests (`general-utils-test.js`): "default mode is legacy pseudo" replaced with "default is rfc4122 (crypto-random v4, unique)"; the radix test retargeted to explicit `"pseudo"` (+ a legacy-shape assertion for `generateUuid(undefined, "pseudo")`).
+- Docs mirrored: `docs/general-utils.md`, `docs/mcp.md` (tool entry + category table), `README.md`, `mcp/TOOLS.md`. Map + release-notes list (mission #1) updated here.
+- Noted, NOT changed (awaiting explicit go): `generateUuid` radix outside 2–36 throws a raw `RangeError` from `toString()` (legacy, unguarded); candidate hardening = validate and throw a clear message (or clamp), + state 2–36 in schema/docs. Separate idea logged in mission queue notes: nanoid-style short IDs if ever wanted.
+
+**Test run results**
+- test-general-utils: **29/29, 0 failed** (test count unchanged — the three uuid tests were rewritten for the new default; legacy-shape coverage now runs via explicit `"pseudo"`).
+- mcp smoke: **67/67, 0 failed** (the smoke's `generate-uuid` call on the custom-toolset path only asserts a string result, so the schema-default flip passes through cleanly).
+
+**Pending handed off / Failed / abandoned**
+- None new beyond the radix-guard suggestion above (queued in mission #1 notes as optional).
+
+---
+
+### 2026-12-17 — Recovery session: completed the 2026-12-16 batch that died mid-flight (output limit → failed compaction)
+**What happened (context for future sessions)**
+- Session `ses_d7ef0a082ffeOTkecJ5bQVlbbg` (started 2026-12-16 ~06:53, user go-ahead for everything: "decide on them… still calls the same method name, still yields the same result") executed missions 2a–2g, 3a–4g, 4 and the 4.0.0 bump, reached smoke 67/67, then hit the **model output limit** while updating `mcp/README.md` catalog counts. Auto-compaction returned an empty summary and the session was unrecoverable. **No code was lost** — every edit was already on disk; only documentation completion and the agenda log were missing.
+- This session verified the whole on-disk state (git status/diff, full test matrix, catalog re-measurement), then finished the docs.
+
+**Accomplished (previous session, verified on disk here)**
+- **2a** `BANNED_FLAGS` value-form fix (`flag.split("=")[0]`) + 2 regression tests. **2b** `maxToolInputElements: 1000`. **2c** graceful SIGINT/SIGTERM shutdown. **2d** `.github/workflows/ci.yml` (win+ubuntu × Node 20/22/24, all 11 suites; mcp smoke 22/24) + `.github/dependabot.yml`. **2e decided → (b)**: `spawn-on-child-process` demoted from `PRIMARY_TOOL_NAMES` (rationale comment). **2f decided → (b)**: fail-closed boot + `--allow-auto-paths`/`MNM_ALLOW_AUTO_PATHS=1`. **2g** `mcp/Dockerfile` built & boot-verified with real Docker + `mcp/DEPLOYMENT.md` + `.dockerignore`.
+- **Capability batch**: `file-system-utils.js` + `appendFile`/`appendFileSync`/`searchInFiles`/`findFilesByPattern` (hand-rolled deterministic glob `*? **`, no braces — deliberately not `fs.globSync`); `general-utils.js` `generateUuid(radix, algorithm)` `rfc4122` opt-in + `crypto.randomInt` in `getRandomNumber`; new `hash-utils.js`, `network-utils.js` (fail-closed `fetch-url`, per-hop SSRF, DNS-rebinding TOCTOU documented honestly), `git-utils.js`; `string-utils.js` + `parseCsv` (RFC-4180 state machine)/`base64Encode`/`base64Decode` (strict). All wired via `index.js`; catalog descriptors + primary set extended (primary 33→37; new in primary: append-file, search-in-files, find-files-by-pattern, hash-file, git-read-only). New suites `test/hash-utils-test.js`, `test/git-utils-test.js`, `test/network-utils-test.js` + package.json scripts. `create-json-file-object` **removed from the MCP catalog** (12th isSync is `append-file-sync`). `docs/` for every touched/new module. Git null-device lesson: `\\.\nul` breaks Git for Windows MSYS — use `/dev/null` (works both platforms). `-c diff.external=` lesson: an empty value **enables** ext-diff with a broken command — removed; config nulling already makes it unreachable.
+
+**Accomplished (this session)**
+- Verified counts against the real catalog import (not the agenda's old claims): **119 descriptors (12 `isSync`) + 8 registry-added = 127 unique names, 115 registrable (`all`), 37 primary**; the old 116/105/11 numbers in this file were already wrong pre-2026-12-16.
+- **Finished `mcp/README.md`** (previous session died here — bottom half still said 116/33/105/11): corrected Behavior notes, catalog snippet header, Layout (added Dockerfile/DEPLOYMENT.md), Testing description (67 checks incl. input-size guard + fetch gating + CI-only shutdown).
+- **Rewrote `mcp/TOOLS.md`** (untouched by previous session): 37-tool primary reference (added append/search/glob rows, hash + git sections, `rfc4122` uuid arg, CSPRNG note), spawn demotion note, `all` = 78 additional with recomputed group counts (JSON row removed — catalog removal noted; String 6→9; Network 1 gated), registry section corrected to 8 additions (raw moderator/debounce/waitForCondition entries now live only as callback-id versions).
+- **Mirrored into root `README.md`** (untouched by previous session): title/TOC V3→V4 + new module links; File System API 44–47 (`appendFile`/`appendFileSync`/`searchInFiles`/`findFilesByPattern`); `generateUuid`/`getRandomNumber` updates; `runSystemCommand` binary-normalization + override-flag bullets; String API 7–9; **new Hash/Network/Git Utils sections** (full API + security framing incl. DNS-rebinding caveat); Testing 11 suites; Standalone MCP Server paragraph (37/115, fail-closed boot, `--allowed-hosts`, DEPLOYMENT.md).
+- **`docs/mcp.md`**: `create-json-file-object` replaced with a tombstone note (was still listed as a live tool), category table JSON row 2→1, total "122"→**121**; `mcp/README.md` docs-map count updated to match.
+- Deleted my temporary measurement script from `mcp/test/` (smoke's own temp files self-clean in `finally`).
+
+**Test run results**
+- All 11 root suites: **275/275, 0 failures** — date 35, file-system 58 (was 47), string 38 (was 25), url 24, general 29 (was 24), json 10, node 10 (was 8), objects-array 31, hash 10, git 14, network 16.
+- mcp smoke: **67/67** (verified twice this session; `[graceful shutdown]` reports SKIPPED on win32 by design — the CI ubuntu job is its real execution).
+- `npm pack --dry-run`: **30 files** (24 + 3 new modules + 3 new docs), no `mcp/server.js`, host-contract export intact.
+
+**Pending handed off**
+- Mission #1: `/review uncommitted` → user commits both waves; user pushes to activate CI (watch the ubuntu shutdown assertion on first run). Release notes: the 4.0.0 breaking-change list in #1.
+- Mission 2h (HTTP transport + bearer auth) — 🔴 user decision only. Mission 5 inspector eyeball — optional.
+
+**Failed / abandoned**
+- Previous session died on model output limit; retry of auto-compaction produced an empty summary ("start a new session to continue") — the agenda's session log being absent is the consequence; corrected here.
+- Previous session left docs incomplete (root README untouched, TOOLS.md stale, docs/mcp.md had the dead `create-json-file-object` entry) — all fixed here. No other failures found; everything it claimed in code was verified working.
+
+---
 
 ### 2026-12-14 (post-close) — Missions #3 (capability additions) and #4 (read-only git tool) queued
 **Accomplished**

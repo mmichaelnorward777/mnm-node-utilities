@@ -9,7 +9,7 @@ Beyond permissions, the command itself is filtered:
 
 *   **Command chaining** (`;`, `&&`, `|`, newlines) is rejected outright — one command per call.
 *   **Banned binaries** (e.g., `git`, `rm`, `sh`, `cmd`, `powershell`, `sudo`, ...) are rejected. The lookup normalizes the command token to its **bare lowercase basename with any `.exe`/`.cmd`/`.bat`/`.com` extension stripped**, so Windows variants like `git.exe`, `GIT.EXE`, `cmd.exe`, `powershell.exe`, or `./git` hit the same bans.
-*   **Directory override flags** (`--prefix`, `-g`, `--target`, ...) and **out-of-bounds paths** (`..`, leading `/`, drive-rooted paths) are rejected in arguments.
+*   **Directory override flags** (`--prefix`, `-g`, `--global`, `--target`, `-t`, `--root`) and **out-of-bounds paths** (`..`, leading `/`, drive-rooted paths) are rejected in arguments. The flag check compares the **flag name** (the part before `=`), so value-attached forms like npm's `--prefix=./elsewhere` or pip's `-t=path` hit the same bans as the bare flags.
 *   **Character whitelist:** after the checks above, the command and every argument must contain only `A-Z a-z 0-9 . _ - / \ , : + @ ~`. This excludes all shell metacharacters (`>`, `<`, `&`, `|`, `%`, quotes, etc.), so argument strings cannot be interpreted as redirections or injections. On Windows the (fully sanitized) command runs as a single concatenated string through `cmd.exe`, which is also required to resolve `.cmd`/`.bat` shims such as `npm`.
 *   **Environment stripping:** the child process receives only `PATH`; all other environment variables are stripped.
 

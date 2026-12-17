@@ -117,7 +117,12 @@ export default function getNodeUtils({ checkDirPathPermissions, getUserAllowedPa
 
                 // 6. Block Path Traversals and System Override Flags
                 for (const arg of args) {
-                    if (BANNED_FLAGS.has(arg)) {
+                    // Compare the flag NAME, not the whole token: value-attached
+                    // forms (npm's `--prefix=./elsewhere`, pip's `-t=path`) carry
+                    // the override in the same token and would otherwise slip
+                    // past a whole-token lookup even though the bare flag is banned.
+                    const flagName = arg.split("=")[0];
+                    if (BANNED_FLAGS.has(flagName)) {
                         return resolve({
                             statusOk: false,
                             message: `Security Filter Violation: Directory override flag '${arg}' is prohibited. All actions must remain local.`

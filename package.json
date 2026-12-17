@@ -1,6 +1,6 @@
 {
   "name": "mnm-node-utilities",
-  "version": "3.2.2",
+  "version": "4.0.0",
   "description": "security-first Node.js utility library with strict permission controls, ideal for AI harnesses to safely manage file systems, commands, and data transformation.",
   "main": "index.js",
   "files": [
@@ -13,6 +13,9 @@
     "json-utils.js",
     "objects-array-utils.js",
     "node-utils.js",
+    "hash-utils.js",
+    "network-utils.js",
+    "git-utils.js",
     "mcp/tools/secondary-all-tools.js",
     "callbacks-registry.js",
     "helpers/",
@@ -26,7 +29,10 @@
     "test-general-utils": "node ./test/general-utils-test.js",
     "test-json-utils": "node ./test/json-utils-test.js",
     "test-node-utils": "node ./test/node-utils-test.js",
-    "test-objects-array-utils": "node ./test/objects-array-utils-test.js"
+    "test-objects-array-utils": "node ./test/objects-array-utils-test.js",
+    "test-hash-utils": "node ./test/hash-utils-test.js",
+    "test-git-utils": "node ./test/git-utils-test.js",
+    "test-network-utils": "node ./test/network-utils-test.js"
   },
   "keywords": [
     "nodejs",

@@ -533,6 +533,51 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         }
     }
 
+    async function appendFile(filePath, data, options = { encoding: "utf8" }) {
+
+        if(!checkDirPathPermissions(filePath, "write")) {
+            getDeniedError();
+            return;
+        }
+
+        let reason = null;
+        await fs.promises.appendFile(filePath, data, options).catch(err => reason = err.message);
+        return !reason ? {
+            result: true,
+            status: "success",
+            message: `We have successfully appended the data to the file : ${baseName(filePath)}.`
+        } : {
+            result: false,
+            status: "failed",
+            message: `We were not successful in appending the data to the file : ${baseName(filePath)}.`,
+            reason
+        };
+    }
+
+    function appendFileSync(filePath, data, options = { encoding: "utf8" }) {
+
+        if(!checkDirPathPermissions(filePath, "write")) {
+            getDeniedError();
+            return;
+        }
+
+        try {
+            fs.appendFileSync(filePath, data, options);
+            return {
+                result: true,
+                status: "success",
+                message: `We have successfully appended the data to the file : ${baseName(filePath)}.`,
+            }
+        } catch (err) {
+            return {
+                result: false,
+                status: "failed",
+                message: `We were not successful in appending the data to the file : ${baseName(filePath)}.`,
+                reason: err.message,
+            }
+        }
+    }
+
     async function writeFile(filePath, data, options = { encoding: "utf8" }) {
 
         if(!checkDirPathPermissions(filePath, "write")) {
@@ -1175,6 +1220,202 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         return dirPath;
     }
 
+    /*******************************
+    ********************************
+    *
+    * Search & glob (zero-dependency);
+    *
+    * Pattern subset (shared by findFilesByPattern and filePattern filters):
+    *   *   matches any run of characters except "/"
+    *   ?   matches a single character except "/"
+    *   **  matches any characters INCLUDING "/" — prefix a pattern with
+    *       star-star-slash to search every depth (it also matches the root).
+    * Braces, character classes, and extended globs are NOT supported — every
+    * other character is literal. The same hand-rolled matcher runs on every
+    * Node version so results are deterministic everywhere (deliberately NOT
+    * fs.globSync, whose feature set differs across Node versions).
+    ********************************
+    *******************************/
+
+    const REGEX_SPECIALS = /[.+^${}()|[\]\\]/g;
+
+    function globToRegExp(pattern) {
+        let out = "^";
+        for (let i = 0; i < pattern.length; i += 1) {
+            const ch = pattern[i];
+            if (ch === "*") {
+                if (pattern[i + 1] === "*") {
+                    if (pattern[i + 2] === "/") {
+                        out += "(?:.*/)?"; // "**/" spans zero or more directories
+                        i += 2;
+                    } else {
+                        out += ".*";
+                        i += 1;
+                    }
+                } else {
+                    out += "[^/]*";
+                }
+            } else if (ch === "?") {
+                out += "[^/]";
+            } else {
+                out += ch.replace(REGEX_SPECIALS, "\\$&");
+            }
+        }
+        // Windows paths are case-insensitive; match there without case folding.
+        return new RegExp(`${out}$`, process.platform === "win32" ? "i" : "");
+    }
+
+    // Depth-first walk collecting FILE paths (forward-slash strings) under root.
+    async function walkFiles(rootPath, excludedDirs, onFile) {
+        const entries = await fs.promises.readdir(rootPath, { withFileTypes: true });
+        for (const entry of entries) {
+            const entryPath = `${rootPath}/${entry.name}`.replace(/\/{2,}/g, "/");
+            if (entry.isDirectory()) {
+                if (!excludedDirs.includes(entry.name)) {
+                    const stop = await walkFiles(entryPath, excludedDirs, onFile);
+                    if (stop) return true; // propagate the abort up the tree
+                }
+            } else if (entry.isFile()) {
+                const stop = await onFile(entryPath);
+                if (stop) return true; // signal to abort the whole walk
+            }
+        }
+        return false;
+    }
+
+    const DEFAULT_MAX_SEARCH_FILE_BYTES = 2_000_000;
+
+    /**
+     * Regex search over a permission-gated tree ("r" permission on `path`).
+     * `file` results are relative to the searched root, forward-slash separated.
+     * Binary files (containing a NUL byte) and files larger than
+     * `maxFileSizeBytes` are skipped; caps are fail-safe (truncated flag).
+     */
+    async function searchInFiles({
+        path: rootPath,
+        pattern,
+        filePattern = null,
+        caseSensitive = false,
+        contextLines = 0,
+        maxMatches = 200,
+        maxPerFile = 50,
+        excludedDirs = [],
+        maxFileSizeBytes = DEFAULT_MAX_SEARCH_FILE_BYTES,
+    } = {}) {
+
+        if (!checkDirPathPermissions(rootPath, "read")) {
+            getDeniedError();
+        }
+
+        let regex;
+        try {
+            regex = new RegExp(pattern, caseSensitive ? "" : "i");
+        } catch (err) {
+            return { matches: [], truncated: false, filesScanned: 0, error: `Invalid regular expression: ${err.message}` };
+        }
+
+        const matches = [];
+        const fileRegex = filePattern ? globToRegExp(filePattern) : null;
+        let filesScanned = 0;
+        let truncated = false;
+        let walkError = null;
+
+        try {
+            await walkFiles(path.resolve(rootPath).replace(/\\/g, "/"), excludedDirs, async (filePath) => {
+                if (fileRegex && !fileRegex.test(path.basename(filePath))) {
+                    return false;
+                }
+                let content;
+                try {
+                    const stats = await fs.promises.stat(filePath);
+                    if (stats.size > maxFileSizeBytes) return false;
+                    content = await fs.promises.readFile(filePath, "utf8");
+                } catch {
+                    return false; // unreadable mid-flight: skip rather than fail the search
+                }
+                filesScanned += 1;
+                if (content.includes("\u0000")) return false; // binary
+
+                const lines = content.split(/\r?\n/);
+                let perFile = 0;
+                for (let i = 0; i < lines.length; i += 1) {
+                    if (!regex.test(lines[i])) continue;
+                    if (perFile >= maxPerFile) {
+                        truncated = true;
+                        break; // this file's cap; keep scanning other files
+                    }
+                    perFile += 1;
+                    const match = {
+                        file: path.relative(path.resolve(rootPath), filePath).replace(/\\/g, "/"),
+                        line: i + 1,
+                        text: lines[i],
+                    };
+                    if (contextLines > 0) {
+                        match.context = lines.slice(Math.max(0, i - contextLines), i + 1 + contextLines);
+                    }
+                    matches.push(match);
+                    if (matches.length >= maxMatches) {
+                        truncated = true;
+                        return true; // stop the whole walk
+                    }
+                }
+                return false;
+            });
+        } catch (err) {
+            walkError = err.message;
+        }
+
+        const result = { matches, truncated, filesScanned };
+        if (walkError) result.error = walkError;
+        return result;
+    }
+
+    /**
+     * Glob discovery ("r" permission on `root`): returns matching file paths
+     * RELATIVE to root, forward-slash separated, sorted for determinism.
+     */
+    async function findFilesByPattern({ root, pattern, excludedDirs = [], maxResults = 1000 } = {}) {
+
+        if (!checkDirPathPermissions(root, "read")) {
+            getDeniedError();
+        }
+
+        let regex;
+        try {
+            // A pattern with no "/" matches on the base name at any depth;
+            // a pattern WITH "/" (e.g. "src/**/*.js") matches the relative path.
+            regex = globToRegExp(pattern.includes("/") ? pattern : `**/${pattern}`);
+        } catch (err) {
+            return { matches: [], truncated: false, error: `Invalid glob pattern: ${err.message}` };
+        }
+
+        const resolvedRoot = path.resolve(root).replace(/\\/g, "/");
+        const matches = [];
+        let truncated = false;
+        let walkError = null;
+
+        try {
+            await walkFiles(resolvedRoot, excludedDirs, async (filePath) => {
+                const relative = path.relative(resolvedRoot, filePath).replace(/\\/g, "/");
+                if (regex.test(relative)) {
+                    matches.push(relative);
+                    if (matches.length >= maxResults) {
+                        truncated = true;
+                        return true;
+                    }
+                }
+                return false;
+            });
+        } catch (err) {
+            walkError = err.message;
+        }
+
+        matches.sort();
+        const result = { matches, truncated };
+        if (walkError) result.error = walkError;
+        return result;
+    }
+
     return {
         getUserAllowedPathsByPermissionType,
         getUserAllowedPaths,
@@ -1196,8 +1437,12 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         deleteDirSync,
         readFile,
         readFileSync,
+        appendFile,
+        appendFileSync,
         writeFile,
         writeFileSync,
+        searchInFiles,
+        findFilesByPattern,
         deleteFile,
         deleteFileSync,
         getFileSize,

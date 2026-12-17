@@ -1,8 +1,9 @@
 /**
  * PRIMARY REDUCED TOOLSET — the curated default for the MCP server.
  *
- * Selected 2026-12-14 (see current-agenda.md session log) from the full catalog
- * in `secondary-all-tools.js` (116 descriptors, 105 registered when unrestricted).
+ * Selected 2026-12-14 (see current-agenda.md session log), extended 2026-12-16,
+ * from the full catalog in `secondary-all-tools.js` (119 descriptors + 8 added
+ * by the callback registry = 127 total; 115 registrable when unrestricted).
  *
  * Selection principle: a tool earns a slot ONLY if it
  *   1. does something an agent gets WRONG unaided (deterministic date/TZ/URL
@@ -28,11 +29,14 @@ export const PRIMARY_TOOL_NAMES = [
   "to-iso-zero-offset",
   "get-date-range-objects",
 
-  // --- File system: the permission-gated sandbox core (14)
+  // --- File system: the permission-gated sandbox core (17)
   "get-user-allowed-paths",       // see my own sandbox
   "check-dir-path-permissions",   // pre-flight before acting
   "read-file",
   "write-file",
+  "append-file",                  // JSONL logs without read-modify-write
+  "search-in-files",              // THE gap: content search through the server
+  "find-files-by-pattern",        // glob discovery (pairs with search)
   "file-exists",
   "get-file-object",              // type/parent/size in one call
   "readdir",
@@ -48,9 +52,17 @@ export const PRIMARY_TOOL_NAMES = [
   "generate-uuid",
   "get-random-number",
 
-  // --- Node: sandboxed execution (2)
+  // --- Node: sandboxed execution (1)
+  // spawn-on-child-process demoted to opt-in (2026-12-16): fork() with no
+  // tracked children and no kill path is a zombie factory over MCP; opt in
+  // via --toolset all or a custom toolset file when that's intended.
   "run-system-command",
-  "spawn-on-child-process",
+
+  // --- Hash: uncomputable-by-LLM digest work — download verification/dedupe (1)
+  "hash-file",                    // (hash-string lives in the secondary set)
+
+  // --- Git: repo visibility without the write vectors (1)
+  "git-read-only",
 
   // --- JSON: salvage malformed payloads (1)
   "parse-validated-json",

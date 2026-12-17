@@ -1,0 +1,69 @@
+name: CI
+
+# windows-latest + ubuntu-latest is deliberate: the Unix spawn(cmd, args)
+# no-shell branch in node-utils, the SIGINT graceful-shutdown smoke check,
+# and the "/dev/null" git-config trick only run on Linux; the .exe/path ban
+# normalization and cmd-shell execution path only run on Windows.
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  library:
+    name: library suites (node ${{ matrix.node }} / ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        # import.meta.dirname in the test harness needs >= 20.11; the library
+        # itself avoids newer APIs (the glob walker backs the Node-18 floor).
+        node: ["20.x", "22.x", "24.x"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: npm ci (root)
+        run: npm ci
+
+      - name: Run all library suites
+        shell: bash
+        run: |
+          set -e
+          for s in date file-system string-utils url-utils general-utils json-utils \
+                   node-utils objects-array-utils hash-utils git-utils network-utils; do
+            echo "=== test-$s ==="
+            npm run "test-$s"
+          done
+
+  mcp-server:
+    name: mcp stdio smoke (node ${{ matrix.node }} / ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        node: ["22.x", "24.x"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: mcp/package-lock.json
+
+      - name: npm ci (mcp)
+        working-directory: mcp
+        run: npm ci
+
+      - name: End-to-end stdio smoke
+        working-directory: mcp
+        run: npm test

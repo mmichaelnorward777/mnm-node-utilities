@@ -19,7 +19,10 @@ const {
     toCapitalizeAll,
     toNormalString,
     getInitials,
-    toCamelCase
+    toCamelCase,
+    parseCsv,
+    base64Encode,
+    base64Decode
 } = utils;
 
 runner.describe('String Utils', () => {
@@ -135,6 +138,79 @@ runner.describe('String Utils', () => {
 
     runner.it('toCamelCase: handles empty string', () => {
         assertEqual(toCamelCase(""), "");
+    });
+
+    // --- parseCsv (RFC-4180 cases) ---
+    runner.it('parseCsv: basic rows', () => {
+        assertEqual(parseCsv("a,b,c\n1,2,3").rows, [["a", "b", "c"], ["1", "2", "3"]]);
+    });
+
+    runner.it('parseCsv: quoted delimiter', () => {
+        assertEqual(parseCsv('a,"b,1",c').rows, [["a", "b,1", "c"]]);
+    });
+
+    runner.it('parseCsv: quoted newline inside field', () => {
+        assertEqual(parseCsv('a,"line1\nline2"').rows, [["a", "line1\nline2"]]);
+    });
+
+    runner.it('parseCsv: doubled quotes escape', () => {
+        assertEqual(parseCsv('"He said ""hi""",next').rows, [['He said "hi"', "next"]]);
+    });
+
+    runner.it('parseCsv: CRLF record separators, no phantom final row', () => {
+        assertEqual(parseCsv("a,b\r\nc,d\r\n").rows, [["a", "b"], ["c", "d"]]);
+        assertEqual(parseCsv("a,b\r\nc,d").rows, [["a", "b"], ["c", "d"]]);
+    });
+
+    runner.it('parseCsv: empty fields and empty input', () => {
+        assertEqual(parseCsv("a,,b").rows, [["a", "", "b"]]);
+        assertEqual(parseCsv(""), { rows: [], truncated: false });
+        assertEqual(parseCsv("\n").rows, [[""]]);
+    });
+
+    runner.it('parseCsv: custom delimiter', () => {
+        assertEqual(parseCsv("a;b\nc;d", { delimiter: ";" }).rows, [["a", "b"], ["c", "d"]]);
+    });
+
+    runner.it('parseCsv: custom escape character', () => {
+        assertEqual(parseCsv('"a\\"b"', { escape: "\\" }).rows, [['a"b']]);
+        assertEqual(parseCsv('"a\\\\b"', { escape: "\\" }).rows, [["a\\b"]]);
+    });
+
+    runner.it('parseCsv: maxRows caps and flags truncated', () => {
+        const res = parseCsv("1\n2\n3\n4\n5", { maxRows: 3 });
+        assertEqual(res.rows, [["1"], ["2"], ["3"]]);
+        assertTrue(res.truncated === true);
+        const all = parseCsv("1\n2\n3\n4\n5", { maxRows: 0 });
+        assertEqual(all.rows.length, 5);
+        assertTrue(all.truncated === false);
+    });
+
+    runner.it('parseCsv: preserves whitespace inside/outside quotes', () => {
+        assertEqual(parseCsv(" a , b ").rows, [[" a ", " b "]]);
+        assertEqual(parseCsv('" a "') .rows, [[" a "]]);
+    });
+
+    // --- base64 ---
+    runner.it('base64: encode/decode round-trips UTF-8', () => {
+        const original = "héllo ✓ 世界 \n\t";
+        assertEqual(base64Decode(base64Encode(original)), original);
+    });
+
+    runner.it('base64: known vectors', () => {
+        assertEqual(base64Encode("Hello"), "SGVsbG8=");
+        assertEqual(base64Decode("SGVsbG8="), "Hello");
+        assertEqual(base64Decode("SGVsbG8"), "Hello"); // unpadded input accepted
+        assertEqual(base64Decode("QQ=="), "A");
+    });
+
+    runner.it('base64: rejects illegal characters, mid-padding, impossible lengths', () => {
+        const invalid = ["a!b", "a=b=", "a", "====", "a b="];
+        for (const input of invalid) {
+            let threw = false;
+            try { base64Decode(input); } catch { threw = true; }
+            assertTrue(threw, `"${input}" must be rejected as invalid base64`);
+        }
     });
 });
 

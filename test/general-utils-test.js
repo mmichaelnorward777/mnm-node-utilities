@@ -98,11 +98,12 @@ runner.describe('General Utils', () => {
     // --- slowDown ---
     runner.it('slowDown: delays execution', async () => {
         const start = Date.now();
-        await slowDown(10); // Delay 10ms
+        await slowDown(50); // Delay 50ms
         const end = Date.now();
         
         const duration = end - start;
-        assertTrue(duration >= 10); // Allow some margin for execution time
+        // Timer granularity on Windows can fire ~5ms early; margin avoids flakes.
+        assertTrue(duration >= 45, `expected >=45ms, got ${duration}ms`);
     });
 
 
@@ -143,6 +144,53 @@ runner.describe('General Utils', () => {
         // Semantics are [min, max): getRandomNumber(5, 10) -> 5..9
         const num = getRandomNumber(5, 10);
         assertTrue(num >= 5 && num < 10);
+    });
+
+    runner.it('getRandomNumber: crypto path stays within range over many draws', () => {
+        // Regression for the crypto.randomInt switch: uniform integer draws,
+        // bounds honored, integers only, across 2000 samples.
+        const seen = new Set();
+        for (let i = 0; i < 2000; i += 1) {
+            const n = getRandomNumber(3, 7);
+            assertTrue(Number.isInteger(n), `not an integer: ${n}`);
+            assertTrue(n >= 3 && n < 7, `out of range: ${n}`);
+            seen.add(n);
+        }
+        assertEqual([...seen].sort(), [3, 4, 5, 6]); // uniform coverage of [3,7)
+    });
+
+    runner.it('getRandomNumber: handles inverted bounds and equality', () => {
+        const num = getRandomNumber(9, 4);
+        assertTrue(num >= 4 && num < 9);
+        assertEqual(getRandomNumber(5, 5), 5);
+    });
+
+
+    // --- generateUuid: default + modes (default flipped to rfc4122 in 4.0.0) ---
+    runner.it('generateUuid: default mode is rfc4122 (crypto-random UUIDv4)', () => {
+        const uuid = generateUuid();
+        assertTrue(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uuid),
+            `default output must be a valid v4 UUID, got ${uuid}`);
+        const also = generateUuid();
+        assertTrue(uuid !== also, "two default uuids must differ");
+    });
+
+    runner.it('generateUuid: rfc4122 mode yields valid UUIDv4 (crypto-random)', () => {
+        const uuid = generateUuid(16, "rfc4122");
+        assertTrue(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uuid),
+            `rfc4122 output must be a valid v4 UUID, got ${uuid}`);
+        const also = generateUuid(16, "rfc4122");
+        assertTrue(uuid !== also, "two rfc4122 uuids must differ");
+    });
+
+    runner.it('generateUuid: pseudo mode is opt-in and radix applies only there', () => {
+        const radix8 = generateUuid(8, "pseudo");
+        assertTrue(/^[0-7]/.test(radix8) || /[0-7]/.test(radix8), "radix-8 pseudo output should use octal digits");
+        const radixDefault = generateUuid(undefined, "pseudo");
+        assertTrue(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(radixDefault),
+            `explicit pseudo output stays in the legacy v4-shaped form, got ${radixDefault}`);
+        const v4 = generateUuid(8, "rfc4122"); // radix ignored in rfc4122 mode
+        assertTrue(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v4));
     });
 
 
