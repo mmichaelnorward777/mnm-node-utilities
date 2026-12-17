@@ -619,3 +619,10 @@ Documented once, referenced by both tools above:
 | `?` | a single character except `/` |
 | `**` | any characters including `/` (`**/name` searches every depth; `**/` matches the root) |
 | anything else | literal |
+
+#### Tree-walk semantics (shared)
+
+Both `searchInFiles` and `findFilesByPattern` use the same depth-first walker (`readdir` with `withFileTypes`):
+
+*   **Symlinks and junctions are not followed.** A link entry is neither a walked directory nor a reported file, so results never traverse out of the granted root through a link (defense-in-depth on top of the root's `r` permission), and link loops cannot hang or blow up a search. Consequence: files reachable *only* through a symlink/junction are not found. Verified 2026-12-17 with a junction loop (`loop →` its own root) returning normal results in ~1 ms.
+*   Early-exit is fail-safe: hitting `maxMatches`/`maxResults` aborts the walk immediately (`truncated: true`) rather than scanning the whole tree and trimming afterward.

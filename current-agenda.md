@@ -71,7 +71,7 @@
 
 ## SESSION LOG (append new dated entries at the TOP; never delete history)
 
-### 2026-12-17 (later) — `generateUuid` default flipped `pseudo` → `rfc4122`
+### 2026-12-17 (later) — `generateUuid` default flip, commit-safety audit, walk/glob probe + docs
 **Accomplished**
 - User decision after reviewing the entropy discussion ("remove the weak one… or flip it") — chose the **flip** over removal so legacy output stays reachable via explicit `algorithm: "pseudo"` (removal would strand anyone depending on the configurable radix; rfc4122 ignores radix).
 - `general-utils.js`: `generateUuid(num = 16, algorithm = "rfc4122")` — no-arg calls now return a real `crypto.randomUUID()` v4; `"pseudo"` mode now strictly opt-in.
@@ -79,13 +79,17 @@
 - Tests (`general-utils-test.js`): "default mode is legacy pseudo" replaced with "default is rfc4122 (crypto-random v4, unique)"; the radix test retargeted to explicit `"pseudo"` (+ a legacy-shape assertion for `generateUuid(undefined, "pseudo")`).
 - Docs mirrored: `docs/general-utils.md`, `docs/mcp.md` (tool entry + category table), `README.md`, `mcp/TOOLS.md`. Map + release-notes list (mission #1) updated here.
 - Noted, NOT changed (awaiting explicit go): `generateUuid` radix outside 2–36 throws a raw `RangeError` from `toString()` (legacy, unguarded); candidate hardening = validate and throw a clear message (or clamp), + state 2–36 in schema/docs. Separate idea logged in mission queue notes: nanoid-style short IDs if ever wanted.
+- **Post-flip verification & commit-safety audit** (after user asked "tested all changes?" / "safe to commit?"): re-ran the FULL battery *after* the flip — 11 suites **275/275** + smoke **67/67**; confirmed both `package-lock.json` files are tracked (CI `npm ci` + caching will work), `.gitignore` covers `node_modules/` (existing `mcp/node_modules/` ignored), untracked file list = 15 intentional files only, no temp leakage. Verdict: safe to commit; remaining unverified legs are unix-only paths that only the first CI run can exercise.
+- **walkFiles/globToRegExp probe** (user asked what they do): live probes confirmed the documented glob subset (`*.js` base-name-at-any-depth, `src/**/` relative-path, `?` one char, `.` literal) AND discovered an undocumented-but-good property: the walker reads dirs via `readdir withFileTypes`, so **symlinks/junctions match neither `isDirectory()` nor `isFile()` and are skipped** — verified with a junction loop (`loop →` root) that returned normal results in ~1 ms: no link-escape, no infinite recursion. Documented it (it was missing from docs/README) as "Tree-walk semantics" in `docs/file-system-utils.md` + one-liners in README entries 46/47.
 
 **Test run results**
-- test-general-utils: **29/29, 0 failed** (test count unchanged — the three uuid tests were rewritten for the new default; legacy-shape coverage now runs via explicit `"pseudo"`).
+- All 11 suites re-run *after* the flip: **275/275, 0 failed** (identical per-suite counts — the flip only touches general-utils).
+- test-general-utils (post-flip, detailed): **29/29, 0 failed** (test count unchanged — the three uuid tests were rewritten for the new default; legacy-shape coverage now runs via explicit `"pseudo"`).
 - mcp smoke: **67/67, 0 failed** (the smoke's `generate-uuid` call on the custom-toolset path only asserts a string result, so the schema-default flip passes through cleanly).
 
 **Pending handed off / Failed / abandoned**
 - None new beyond the radix-guard suggestion above (queued in mission #1 notes as optional).
+- Footnote (transparency): the first run of the walk/glob probe threw one `Denied Access Error` on a valid grant that never reproduced across identical reruns (permission checks are pure string containment; temp-dir-only; nothing in the repo depends on it). Recorded so a future session doesn't mistake it for a known bug.
 
 ---
 

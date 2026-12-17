@@ -1162,7 +1162,7 @@ Regex search over a permission-gated directory tree. Binary files (containing a 
     *   `maxPerFile` (`number`, optional): Per-file cap, default `50`.
     *   `excludedDirs` (`string[]`, optional): Directory names to skip anywhere in the tree.
 *   **Returns:**
-    *   `Promise<Object>`: `{ matches: [{ file, line, text, context? }], truncated, filesScanned, error? }` — `file` paths are root-relative and forward-slash separated; `truncated` is `true` when a cap cut results. An invalid regex or a walk failure sets `error` instead of throwing.
+    *   `Promise<Object>`: `{ matches: [{ file, line, text, context? }], truncated, filesScanned, error? }` — `file` paths are root-relative and forward-slash separated; `truncated` is `true` when a cap cut results. An invalid regex or a walk failure sets `error` instead of throwing. Symlinks/junctions are never followed (see File System docs, "Tree-walk semantics").
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "read" permission.
 
@@ -1176,7 +1176,7 @@ Glob file discovery.
     *   `excludedDirs` (`string[]`, optional): Directory names to skip anywhere.
     *   `maxResults` (`number`, optional): Cap, default `1000`.
 *   **Returns:**
-    *   `Promise<Object>`: `{ matches: string[], truncated, error? }` — root-relative, forward-slash separated, **sorted** (deterministic).
+    *   `Promise<Object>`: `{ matches: string[], truncated, error? }` — root-relative, forward-slash separated, **sorted** (deterministic). Symlinks/junctions are never followed — no link-escape, no link-loop hangs.
 *   **Throws:**
     *   `Error`: If the root is not allowed or lacks "read" permission.
 
