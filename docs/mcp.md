@@ -4,7 +4,7 @@ This module provides a set of tools for use with the Model Context Protocol (MCP
 
 ## Overview
 
-The MCP Tools module exposes **171 unique utility functions** organized into categories (2026-12-16: hash, gated network fetch, read-only git, and fs search/glob/append added; `create-json-file-object` dropped — non-serializable over MCP. 2026-12-17: **stats-utils** (statistics/percentile/linear-regression/moving-average/shannon-entropy/histogram-bins/bucket-time-series) and **data-utils** (group-by/count-by/aggregate/join/unique-by/partition/chunk/flatten/pick/omit/rename-keys/compact) added — full argument-level detail in [`docs/stats-utils.md`](stats-utils.md) and [`docs/data-utils.md`](data-utils.md). 2026-12-18: **date arithmetic & cron** added — add-subtract-date/dates-between/add-business-days/start-of-week/end-of-week/start-of-month/end-of-month/parse-cron/next-runs, detail in [`docs/date-utils.md`](date-utils.md). 2026-12-18: **semver-utils** added — parse-version/compare-versions/satisfies-range/coerce-version/increment-version, detail in [`docs/semver-utils.md`](semver-utils.md). 2026-12-18: **strip-html** added (best-effort HTML→text, regex not a parser) and `fetch-url` gained `extractText` — detail in [`docs/string-utils.md`](string-utils.md). 2026-12-18 **mission #11** added the codec family `base64-url-encode/-decode`, `hex-encode/-decode`, `base32-encode/-decode` and `extract-regex-all` (String), **number-utils** (`format-number`/`parse-number`, Intl), **table-utils** (`to-csv`/`to-markdown-table`/`format-table`, the parse-csv inverse), **color-utils** (`color-convert`/`contrast-ratio`, WCAG), **jwt-utils** (`decode-jwt`, decode-only) and fs `tree` — detail in the per-module docs below):
+The MCP Tools module exposes **171 unique utility functions** organized into categories (2026-12-16: hash, gated network fetch, read-only git, and fs search/glob/append added; `create-json-file-object` dropped — non-serializable over MCP. 2026-12-17: **stats-utils** (statistics/percentile/linear-regression/moving-average/shannon-entropy/histogram-bins/bucket-time-series) and **data-utils** (group-by/count-by/aggregate/join/unique-by/partition/chunk/flatten/pick/omit/rename-keys/compact) added (2026-12-19: per-tool entries below; [`docs/stats-utils.md`](stats-utils.md) and [`docs/data-utils.md`](data-utils.md) carry the full library-side contracts). 2026-12-18: **date arithmetic & cron** added — add-subtract-date/dates-between/add-business-days/start-of-week/end-of-week/start-of-month/end-of-month/parse-cron/next-runs, detail in [`docs/date-utils.md`](date-utils.md). 2026-12-18: **semver-utils** added — parse-version/compare-versions/satisfies-range/coerce-version/increment-version, detail in [`docs/semver-utils.md`](semver-utils.md). 2026-12-18: **strip-html** added (best-effort HTML→text, regex not a parser) and `fetch-url` gained `extractText` — detail in [`docs/string-utils.md`](string-utils.md). 2026-12-18 **mission #11** added the codec family `base64-url-encode/-decode`, `hex-encode/-decode`, `base32-encode/-decode` and `extract-regex-all` (String), **number-utils** (`format-number`/`parse-number`, Intl), **table-utils** (`to-csv`/`to-markdown-table`/`format-table`, the parse-csv inverse), **color-utils** (`color-convert`/`contrast-ratio`, WCAG), **jwt-utils** (`decode-jwt`, decode-only) and fs `tree` — detail in the per-module docs below):
 
 | Category | Count | Description |
 |----------|-------|-------------|
@@ -57,7 +57,7 @@ node server.js --allowed-paths '[{"path":"F:/data/workspace","permissions":"rwd"
 Configuration (`--allowed-paths` inline JSON, `--config <file>`, or the
 `MNM_ALLOWED_PATHS` / `MNM_CONFIG` env vars), the toolset selector
 (`--toolset primary|all|<json-file>` / `MNM_TOOLSET`, default `primary` — a
-curated 46-tool agent set; `all` exposes the full 143-tool catalog), the isSync
+curated 53-tool agent set; `all` exposes the full 165-tool catalog), the isSync
 registration contract, and the **fail-closed boot** rule (the server refuses to
 start without explicit path grants unless `--allow-auto-paths` /
 `MNM_ALLOW_AUTO_PATHS=1` is passed — the auto-safe-paths fallback grants FULL
@@ -923,6 +923,20 @@ Glob discovery over a permission-gated tree (documented subset: `*`, `?`, `**`; 
   - `cursor` (`string`, optional): continuation cursor (same flow as `search-in-files`; paginated pages come back in walk order)
 - **Returns:** `Object` - `{ matches: string[], truncated, nextCursor?, error? }`
 
+### 48. `tree`
+
+Permission-gated (`r`) directory tree: nested, dirs-first sorted, paths relative to the root with forward slashes. `depth` caps recursion (capped dirs flagged `truncated`), `maxEntries` caps the walk fail-safe (default 1000), symlinks are skipped (no link-escape), per-directory read errors surface as an `error` field instead of a throw. Detail in [`file-system-utils.md`](file-system-utils.md).
+
+- **Tool Name:** `tree`
+- **Arguments:**
+  - `root` (`string`): Directory to enumerate — needs read permission
+  - `depth` (`number`, optional): Max levels (default unlimited)
+  - `includeFiles` (`boolean`, optional): default `true`
+  - `includeSizes` (`boolean`, optional): add byte sizes to file entries (default `false`)
+  - `excludedDirs` (`string[]`, optional): directory names to skip
+  - `maxEntries` (`number`, optional): total entry cap (default `1000`)
+- **Returns:** `Object` - `{ root, entries, entryCount, truncated, error? }`
+
 ---
 
 ## General Utils
@@ -933,7 +947,7 @@ Generates a unique string identifier (UUID-formatted).
 
 - **Tool Name:** `generate-uuid`
 - **Arguments:**
-  - `radix` (`number`, optional): Radix for characters, `pseudo` mode only (default: `16`)
+  - `radix` (`number`, optional): Radix for characters — integer **2–36**, `pseudo` mode only (ignored for `rfc4122`; default: `16`). Out-of-range/non-integer values in `pseudo` mode fail with a clear `RangeError` (surfaced as an `isError` tool result)
   - `algorithm` (`"pseudo" | "rfc4122"`, optional): `rfc4122` (default since 4.0.0, crypto-random UUIDv4) or `pseudo` (legacy time-seeded, collision-prone)
 - **Returns:** `string` - Unique identifier
 
@@ -1307,6 +1321,73 @@ Best-effort plain-text extraction from HTML markup: drops comments and script/st
   - `html` (`string`): HTML source (UTF-8)
 - **Returns:** `string` - Extracted plain text (whitespace normalized)
 
+### 11. `base64UrlEncode`
+
+RFC 4648 §5 base64url encode — URL-safe alphabet (`-`/`_`), **no padding** (the JWT convention).
+
+- **Tool Name:** `base64-url-encode`
+- **Arguments:**
+  - `str` (`string`): Text to encode
+  - `encoding` (`string`, optional): input text encoding (default `utf8`)
+- **Returns:** `string` - base64url text (unpadded)
+
+### 12. `base64UrlDecode`
+
+Strict base64url decode to UTF-8: standard-base64 characters (`+`/`/`) and impossible lengths are rejected; trailing padding is accepted optionally. Invalid input throws (surfaced as an `isError` result) — never returns garbage.
+
+- **Tool Name:** `base64-url-decode`
+- **Arguments:**
+  - `str` (`string`): base64url input
+- **Returns:** `string` - Decoded UTF-8 text
+
+### 13. `hexEncode`
+
+UTF-8 text → lowercase hex (base16).
+
+- **Tool Name:** `hex-encode`
+- **Arguments:**
+  - `str` (`string`): Text to encode
+- **Returns:** `string` - Lowercase hex
+
+### 14. `hexDecode`
+
+Strict hex decode (even length, hex digits only) → UTF-8 text. Invalid input throws (`isError`).
+
+- **Tool Name:** `hex-decode`
+- **Arguments:**
+  - `str` (`string`): Hex input
+- **Returns:** `string` - Decoded UTF-8 text
+
+### 15. `base32Encode`
+
+RFC 4648 §6 base32 encode (`A-Z` `2-7`). Padding on by default; `{ padding: false }` for the unpadded variant.
+
+- **Tool Name:** `base32-encode`
+- **Arguments:**
+  - `str` (`string`): Text to encode
+  - `padding` (`boolean`, optional): pad with `=` to a multiple of 8 (default `true`)
+- **Returns:** `string` - base32 text
+
+### 16. `base32Decode`
+
+Strict base32 decode (case-insensitive, padding optional): rejects non-alphabet characters and impossible group sizes (1/3/6). Invalid input throws (`isError`).
+
+- **Tool Name:** `base32-decode`
+- **Arguments:**
+  - `str` (`string`): base32 input
+- **Returns:** `string` - Decoded UTF-8 text
+
+### 17. `extractRegexAll`
+
+Every regex match with position, numbered captures and named groups (match data as structured JSON — a model cannot reliably enumerate `g` matches unaided). Global flag forced; invalid pattern returns `{ matches: [], count: 0, error }` instead of throwing.
+
+- **Tool Name:** `extract-regex-all`
+- **Arguments:**
+  - `str` (`string`): Text to scan
+  - `pattern` (`string`): Regex source (JS syntax)
+  - `flags` (`string`, optional): regex flags (default `"g"`, e.g. `"gi"`)
+- **Returns:** `Object` - `{ matches: [{ match, index, captures?, groups? }], count, error? }`
+
 ---
 
 ## Hash Utils
@@ -1448,6 +1529,211 @@ Checks if a URL contains the domain of another URL.
 
 ---
 
+## Stats Utils
+
+Zero-dep descriptive statistics — the arithmetic a model cannot do reliably. Non-numeric entries (`null`/`undefined`/`""`/booleans/strings that don't parse as finite numbers) are filtered out; empty input returns `null`s / zero counts and never throws. Detail in [`stats-utils.md`](stats-utils.md).
+
+### 1. `statistics`
+
+`count`/`min`/`max`/`mean`/`median`/`mode`/`variance`/`stdDev` in one pass. Population variance by default; `{ sample: true }` uses the n-1 divisor.
+
+- **Tool Name:** `statistics`
+- **Arguments:**
+  - `values` (`Array`): numeric values (non-finite entries filtered)
+  - `sample` (`boolean`, optional): sample (n-1) variance/stdDev (default `false`)
+- **Returns:** `Object` - `{ count, min, max, mean, median, mode: number[], variance, stdDev, sample }` (nulls on empty)
+
+### 2. `percentile`
+
+Percentile via linear interpolation between closest ranks (R-7 / NumPy default method).
+
+- **Tool Name:** `percentile`
+- **Arguments:**
+  - `values` (`Array`): numeric values
+  - `p` (`number`): percentile, 0–100
+- **Returns:** `number | null` - interpolated value (`null` on empty input)
+
+### 3. `linearRegression`
+
+Ordinary least-squares fit. `null` slope/intercept/r2 when the fit is undefined (fewer than 2 points or all x equal).
+
+- **Tool Name:** `linear-regression`
+- **Arguments:**
+  - `data` (`Array`): `[x,y]` pairs, `{x,y}` objects, or plain y-values (x = index)
+- **Returns:** `Object` - `{ n, slope, intercept, r2 }`
+
+### 4. `movingAverage`
+
+Trailing (default) or centered moving average. Output length equals input; windows reaching past the edges or containing a non-numeric entry are `null`.
+
+- **Tool Name:** `moving-average`
+- **Arguments:**
+  - `values` (`Array`): numeric series
+  - `window` (`number`, optional): window size (default `3`)
+  - `align` (`"trailing" | "centered"`, optional): default `"trailing"`
+- **Returns:** `Array<(number|null)>` - aligned to the input length
+
+### 5. `shannonEntropy`
+
+Shannon entropy in bits per symbol over Unicode code points — a deterministic "is this random / a secret / compressed?" signal. `"aaaa"` → `0`, `"ab"` → `1`.
+
+- **Tool Name:** `shannon-entropy`
+- **Arguments:**
+  - `str` (`string`): input string
+- **Returns:** `number` - bits per symbol (0 for empty or single-symbol input)
+
+### 6. `histogramBins`
+
+Equal-width histogram. `binCount` defaults to `ceil(sqrt(n))`; all-equal values fall into one unit-wide bin; the max value lands in the last (inclusive) bin.
+
+- **Tool Name:** `histogram-bins`
+- **Arguments:**
+  - `values` (`Array`): numeric values
+  - `binCount` (`number`, optional): default `ceil(sqrt(n))`
+- **Returns:** `Object` - `{ bins: [{ lower, upper, count }], edges, width, count }`
+
+### 7. `bucketTimeSeries`
+
+Group items into fixed-size epoch-ms buckets by a time field (epoch number, `Date`, or parseable string), summing a value field (each item counts 1 when `value` is omitted). Ascending buckets plus a skipped count.
+
+- **Tool Name:** `bucket-time-series`
+- **Arguments:**
+  - `items` (`Array`): items to bucket
+  - `time` (`string`, optional): field resolving to a Date/epoch/string (default `"timestamp"`)
+  - `value` (`string`, optional): field to sum; omit to count each item as 1
+  - `bucketMs` (`number`, optional): bucket width in ms (default `86400000` = 1 day)
+- **Returns:** `Object` - `{ buckets: [{ bucketStart, bucketEnd, count, sum }], bucketMs, skipped }`
+
+---
+
+## Data Utils
+
+Zero-dep bulk shaping (the missing middle of Objects/Array Utils). Key selectors are **field names** over the MCP wire (the library also accepts functions directly); non-array input yields empty results; every function is pure. Detail in [`data-utils.md`](data-utils.md).
+
+### 1. `groupBy`
+
+Group objects by a field into `{ [keyValue]: [items…] }`, insertion order preserved.
+
+- **Tool Name:** `group-by`
+- **Arguments:**
+  - `items` (`Array`): array to group
+  - `key` (`string`): field name to group by
+- **Returns:** `Object` - `{ [keyValue]: items[] }`
+
+### 2. `countBy`
+
+Count array items per value of a field.
+
+- **Tool Name:** `count-by`
+- **Arguments:**
+  - `items` (`Array`): array
+  - `key` (`string`): field name
+- **Returns:** `Object` - `{ [keyValue]: count }`
+
+### 3. `aggregate`
+
+Group by a field and reduce metrics — one row per group in first-seen order.
+
+- **Tool Name:** `aggregate`
+- **Arguments:**
+  - `items` (`Array`): records
+  - `by` (`string`): field to group by
+  - `metrics` (`Array<{ name, field?, op? }>`): ops `sum` | `avg` | `min` | `max` | `count` — `count` counts the group; the numeric ops reduce the numeric entries of `field` (non-numeric dropped)
+- **Returns:** `Array<Object>` - one row per group (`{ <by-field>, ...metrics }`)
+
+### 4. `join`
+
+Relational join of two object arrays on a key field (or `[leftKey, rightKey]`); merged rows are `{ ...left, ...right }`.
+
+- **Tool Name:** `join`
+- **Arguments:**
+  - `left` (`Array`), `right` (`Array`): records
+  - `on` (`string | [string, string]`): key field, or `[leftKey, rightKey]`
+  - `type` (`"inner" | "left"`, optional): default `"inner"`
+- **Returns:** `Array<Object>` - merged rows
+
+### 5. `uniqueBy`
+
+Dedupe objects by a field, keeping the first occurrence, order preserved.
+
+- **Tool Name:** `unique-by`
+- **Arguments:**
+  - `items` (`Array`): array
+  - `key` (`string`): field name
+- **Returns:** `Array` - deduped items
+
+### 6. `partition`
+
+Split an array into `[truthy, falsy]` by a field's truthiness.
+
+- **Tool Name:** `partition`
+- **Arguments:**
+  - `items` (`Array`): array
+  - `predicate` (`string`): field name tested for truthiness
+- **Returns:** `[Array, Array]` - `[matched, rest]`
+
+### 7. `chunk`
+
+Split into consecutive arrays of at most `size` elements (size clamped to ≥ 1).
+
+- **Tool Name:** `chunk`
+- **Arguments:**
+  - `items` (`Array`): array
+  - `size` (`number`): max chunk size
+- **Returns:** `Array<Array>` - chunks
+
+### 8. `flatten`
+
+Flatten a nested array up to `depth`.
+
+- **Tool Name:** `flatten`
+- **Arguments:**
+  - `items` (`Array`): nested array
+  - `depth` (`number`, optional): depth to flatten (default `Infinity`)
+- **Returns:** `Array` - flattened items
+
+### 9. `pick`
+
+New object containing only the listed keys that are present.
+
+- **Tool Name:** `pick`
+- **Arguments:**
+  - `object` (`Object`): source object
+  - `keys` (`string[]`): keys to keep
+- **Returns:** `Object` - picked subset
+
+### 10. `omit`
+
+Shallow copy without the listed keys.
+
+- **Tool Name:** `omit`
+- **Arguments:**
+  - `object` (`Object`): source object
+  - `keys` (`string[]`): keys to remove
+- **Returns:** `Object` - remaining keys
+
+### 11. `renameKeys`
+
+Shallow copy with keys renamed via a mapping.
+
+- **Tool Name:** `rename-keys`
+- **Arguments:**
+  - `object` (`Object`): source object
+  - `mapping` (`Object`): `{ oldKey: newKey }`
+- **Returns:** `Object` - renamed copy
+
+### 12. `compact`
+
+Recursively drop `null`/`undefined` (and with `dropEmpty`, `""`/`[]`/`{}`) — also a context-saver. Pure copy.
+
+- **Tool Name:** `compact`
+- **Arguments:**
+  - `value` (`any`): value to prune
+  - `dropEmpty` (`boolean`, optional): also drop empty string/array/object (default `false`)
+- **Returns:** `any` - pruned copy
+
+---
+
 ## Semver Utils
 
 Zero-dependency semver: strict parsing, canonical §11 precedence, node-semver
@@ -1504,6 +1790,121 @@ node-semver `inc`: `major|minor|patch|premajor|preminor|prepatch|prerelease` + o
 - **Arguments:**
   - `version` (`string` | `number`), `release` (enum), `identifier` (`string`, optional, `[0-9A-Za-z-]+`)
 - **Returns:** `{ statusOk, version }`
+
+---
+
+## Number Utils
+
+Intl-backed number formatting/parsing. Both **never throw** — failures return `{ statusOk:false, message }` envelopes. Detail in [`number-utils.md`](number-utils.md).
+
+### 1. `formatNumber`
+
+Locale-aware formatting via `Intl.NumberFormat`: styles, notation, sign/grouping/fraction-digit control.
+
+- **Tool Name:** `format-number`
+- **Arguments:**
+  - `value` (`string | number`): finite number or numeric string
+  - `locale` (`string`, optional): BCP-47 locale (default `en-US`)
+  - `style` (`"decimal" | "percent" | "currency" | "unit"`, optional)
+  - `currency` (`string`, optional): ISO 4217 code, for `style: "currency"`
+  - `unit` (`string`, optional): e.g. `"kilometer"`, for `style: "unit"`
+  - `notation` (`"standard" | "scientific" | "engineering" | "compact"`, optional)
+  - `signDisplay` (`"auto" | "never" | "always" | "exceptZero"`, optional)
+  - `useGrouping` (`boolean`, optional)
+  - `minimumFractionDigits` / `maximumFractionDigits` (`number`, optional)
+- **Returns:** `{ statusOk, formatted, number, locale }` or `{ statusOk:false, message }`
+
+### 2. `parseNumber`
+
+Inverse of `formatNumber`'s decimal style: strips the locale group separator, maps the decimal separator, accepts sign/scientific/U+2212. Percent/currency text and non-ASCII digits are **rejected, never misread**; a literal `.` is accepted as the decimal separator in any locale (documented leniency).
+
+- **Tool Name:** `parse-number`
+- **Arguments:**
+  - `value` (`string | number`): formatted number string
+  - `locale` (`string`, optional): BCP-47 locale (default `en-US`)
+- **Returns:** `{ statusOk, number, locale }` or `{ statusOk:false, message }`
+
+---
+
+## Table Utils
+
+`parse-csv`'s inverse writers — pure string builders; non-array input returns `""`. Detail in [`table-utils.md`](table-utils.md).
+
+### 1. `toCsv`
+
+RFC-4180 CSV (quote only when needed, internal quotes doubled; `parseCsv(toCsv(rows, opts), opts)` round-trips, custom delimiter/escape included). Object columns follow first-seen key order unless `columns` is given.
+
+- **Tool Name:** `to-csv`
+- **Arguments:**
+  - `rows` (`Array`): objects (or arrays) to serialize
+  - `columns` (`string[]`, optional): column order for object rows
+  - `delimiter` (`string`, optional): default `,`
+  - `quote` (`string`, optional): default `"`
+  - `escape` (`string`, optional): default `"` (doubling); other chars use escape+quote sequences
+  - `header` (`boolean`, optional): emit header row for object rows (default `true`)
+  - `lineEnding` (`string`, optional): default `\n` (`\r\n` for strict spreadsheets)
+- **Returns:** `string` - CSV text
+
+### 2. `toMarkdownTable`
+
+GitHub-flavored-Markdown pipe table (pipes escaped, cell newlines → `<br>`).
+
+- **Tool Name:** `to-markdown-table`
+- **Arguments:**
+  - `rows` (`Array`): objects (or arrays)
+  - `columns` (`string[]`, optional)
+  - `header` (`boolean`, optional)
+- **Returns:** `string` - Markdown table
+
+### 3. `formatTable`
+
+Plain-text aligned monospace table (dashed header rule; `maxWidth` clips cells with an ellipsis that counts toward the clip).
+
+- **Tool Name:** `format-table`
+- **Arguments:**
+  - `rows` (`Array`): objects (or arrays)
+  - `columns` (`string[]`, optional)
+  - `header` (`boolean`, optional)
+  - `padding` (`number`, optional): spaces between columns (default `1`)
+  - `maxWidth` (`number`, optional): clip cells (0/off = unlimited)
+- **Returns:** `string` - aligned plain-text table
+
+---
+
+## Color Utils
+
+Zero-dep color math; both tools **never throw** (`statusOk:false` envelopes on garbage). Detail in [`color-utils.md`](color-utils.md).
+
+### 1. `colorConvert`
+
+Parse hex (`#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`), `rgb()`/`rgba()`, `hsl()`/`hsla()` (comma or space syntax, `%` channels) → `rgb`, `hsl`, `hex` (alpha appended only when `a < 1`) and canonical CSS strings. Out-of-range channels clamp; named colors are **not** parsed.
+
+- **Tool Name:** `color-convert`
+- **Arguments:**
+  - `color` (`string`): CSS color string
+- **Returns:** `{ statusOk, rgb: {r,g,b,a}, hsl: {h,s,l}, hex, css: { hex, rgb, hsl } }` or `{ statusOk:false, message }`
+
+### 2. `contrastRatio`
+
+WCAG 2.x contrast ratio `(L1+0.05)/(L2+0.05)` between two colors, plus both relative luminances and the AA/AAA normal/large pass flags (4.5 / 3.0 / 7.0 / 4.5). Boundary fixtures: `#767676` on white = 4.54 (AA passes), `#777777` = 4.48 (fails).
+
+- **Tool Name:** `contrast-ratio`
+- **Arguments:**
+  - `foreground` (`string`), `background` (`string`): any parseable color strings
+- **Returns:** `{ statusOk, ratio, luminance: { foreground, background }, wcag: { AA_normal, AA_large, AAA_normal, AAA_large } }` or `{ statusOk:false, message }`
+
+---
+
+## JWT Utils
+
+### 1. `decodeJwt`
+
+**DECODE-ONLY** inspection of a JWT: splits `header.payload.signature`, strict-base64url+JSON decodes both parts, formats `iat`/`exp`/`nbf` claims, and flags `expired` when `exp` is present. **No signature verification, no secrets** — the decoded payload is untrusted and every success carries `unverified: true`. Malformed input → `statusOk:false`, never throws. Detail in [`jwt-utils.md`](jwt-utils.md).
+
+- **Tool Name:** `decode-jwt`
+- **Arguments:**
+  - `token` (`string`): `header.payload.signature` string
+- **Returns:** `{ statusOk, unverified: true, header, payload, signature, claimsFormatted, expired }` or `{ statusOk:false, message }`
 
 ---
 

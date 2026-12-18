@@ -12,7 +12,7 @@ context budgets, with the full 165-tool catalog one flag away.
 |---|---|
 | install, configure allowed paths/hosts, wire into a client | this README |
 | see every tool, its arguments, and what the toolsets contain | [`TOOLS.md`](TOOLS.md) |
-| read the argument-level catalog of all 145 MCP-exposed functions | [`docs/mcp.md`](../docs/mcp.md) |
+| read the argument-level catalog of all 165 MCP-exposed functions | [`docs/mcp.md`](../docs/mcp.md) |
 | deploy hardened (container/systemd, the honest threat model) | [`DEPLOYMENT.md`](DEPLOYMENT.md) |
 | hand off repo state to the next session | [`current-agenda.md`](../current-agenda.md) |
 

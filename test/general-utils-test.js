@@ -193,6 +193,51 @@ runner.describe('General Utils', () => {
         assertTrue(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v4));
     });
 
+    runner.it('generateUuid: pseudo mode rejects radix outside 2–36 with a clear RangeError', () => {
+        for (const bad of [1, 0, -5, 37, 100, NaN, null, "abc", {}, Infinity, 2n ** 80n]) {
+            let threw = null;
+            try { generateUuid(bad, "pseudo"); } catch (e) { threw = e; }
+            assertTrue(threw instanceof RangeError,
+                `radix ${String(bad)} must throw RangeError, got ${threw === null ? "no throw" : threw.constructor.name + ": " + threw.message}`);
+            assertTrue(/between 2 and 36/.test(threw.message),
+                `error message must state the 2–36 range, got: ${threw.message}`);
+        }
+    });
+
+    runner.it('generateUuid: pseudo mode rejects non-integer radix (tightened in guard)', () => {
+        for (const bad of [10.5, 16.9]) {
+            let threw = null;
+            try { generateUuid(bad, "pseudo"); } catch (e) { threw = e; }
+            assertTrue(threw instanceof RangeError, `radix ${bad} must throw RangeError, got ${threw === null ? "no throw" : threw.message}`);
+        }
+        // Numeric strings that parse to an integer keep the legacy leniency.
+        const fromString = generateUuid("16", "pseudo");
+        assertTrue(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(fromString),
+            `radix "16" (string) must behave like 16, got ${fromString}`);
+        // Small BigInts convert exactly (Number(10n)=10) and are accepted — the legacy
+        // code would have thrown a raw "Cannot mix BigInt" TypeError; recorded leniency.
+        const fromBigInt = generateUuid(10n, "pseudo");
+        assertTrue(/^[0-9a-j-]+$/.test(fromBigInt), `radix 10n must behave like 10, got ${fromBigInt}`);
+    });
+
+    runner.it('generateUuid: radix boundaries 2 and 36 work in pseudo mode', () => {
+        const radix2 = generateUuid(2, "pseudo");
+        assertTrue(typeof radix2 === "string" && radix2.length > 0);
+        // radix 2: digits are only 0/1 plus the template's literal 4 and dashes
+        assertTrue(/^[014-]+$/.test(radix2), `radix-2 output must use only {0,1} digits (+ literal 4/-), got ${radix2}`);
+        const radix36 = generateUuid(36, "pseudo");
+        assertTrue(/^[0-9a-z-]+$/.test(radix36), `radix-36 output must be lowercase base-36, got ${radix36}`);
+    });
+
+    runner.it('generateUuid: rfc4122 mode ignores an out-of-range radix (unchanged)', () => {
+        // Guard applies to pseudo mode only — radix is documented as ignored here.
+        const uuid = generateUuid(37, "rfc4122");
+        assertTrue(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uuid),
+            `rfc4122 must ignore the bad radix, got ${uuid}`);
+        const def = generateUuid(1); // default algorithm is rfc4122
+        assertTrue(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(def));
+    });
+
 
     // --- replaceWithForwardSlash ---
     runner.it('replaceWithForwardSlash: replaces backslashes', () => {

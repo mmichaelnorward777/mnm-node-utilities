@@ -143,7 +143,7 @@ progress token — first report immediate, then a 200 ms throttle, best-effort.
 ### Entropy (2) — because a language model fakes randomness
 | Tool | Arguments | Returns |
 |---|---|---|
-| `generate-uuid` | `radix?` (pseudo mode only, default 16), `algorithm?` (`"rfc4122"` default — real crypto-random UUIDv4; `"pseudo"` = legacy time-seeded, opt-in) | RFC-4122 v4 UUID by default |
+| `generate-uuid` | `radix?` (integer 2–36, pseudo mode only, default 16), `algorithm?` (`"rfc4122"` default — real crypto-random UUIDv4; `"pseudo"` = legacy time-seeded, opt-in) | RFC-4122 v4 UUID by default |
 | `get-random-number` | `min?`, `max?` | Integer in `[min, max)` — CSPRNG-backed (`crypto.randomInt`) for integer bounds |
 
 ### Sandbox execution (1) — needs an `x` grant; see docs/node-utils.md for the full security filter chain

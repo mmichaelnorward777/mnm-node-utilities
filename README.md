@@ -1259,15 +1259,15 @@ npm run test-general-utils
 
 #### 1. `generateUuid(num, algorithm)`
 
-Generates a pseudo-unique string identifier (UUID-like).
+Generates a unique string identifier (UUID-formatted).
 
 *   **Arguments:**
-    *   `num` (`number`, optional): The radix for the generated characters (default `16` for hexadecimal). Ignored in `rfc4122` mode.
+    *   `num` (`number`, optional): The radix for the generated characters — an **integer between 2 and 36** (default `16` for hexadecimal). Ignored in `rfc4122` mode (even out-of-range); rejected with a `RangeError` in `pseudo` mode.
     *   `algorithm` (`string`, optional): `"rfc4122"` (default since 4.0.0 — crypto-random UUIDv4 via `crypto.randomUUID()`, `num` ignored) or `"pseudo"` (legacy time-seeded generator, keeps the configurable radix; collision-prone, opt-in only).
 *   **Returns:**
     *   `string`: By default a spec-shaped UUIDv4 (e.g., `"e3b0c442-98fc-4a10-95b2-2b5a0e3c1f7d"`); in `"pseudo"` mode the legacy UUID-shaped alphanumeric string.
 *   **Throws:**
-    *   None.
+    *   `RangeError`: in `"pseudo"` mode when `num` is not an integer between 2 and 36.
 
 #### 2. `waitForCondition({ conditionCallback, onTrueCallback, messageCallback, timeout })`
 

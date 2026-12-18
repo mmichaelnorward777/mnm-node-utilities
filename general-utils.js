@@ -6,17 +6,43 @@ export default function getGeneralUtils()   {
     // crypto.randomUUID(); the radix argument is ignored) or "pseudo"
     // (legacy time-seeded generator, keeps the configurable radix — collision-
     // prone, pass it explicitly only if you depend on the old output shape).
+    // radix (pseudo mode only) must be an integer between 2 and 36; an out-of-
+    // range value used to surface as a raw RangeError from Number.prototype
+    // .toString() — it is now rejected up front with an actionable message.
     function generateUuid(num = 16, algorithm = "rfc4122") {
         if (algorithm === "rfc4122") {
             return crypto.randomUUID();
         }
+        const radix = Number(num);
+        if (!Number.isInteger(radix) || radix < 2 || radix > 36) {
+            throw new RangeError(
+                `generateUuid: radix must be an integer between 2 and 36 for algorithm "pseudo" (received ${formatRadixEcho(num)})`
+            );
+        }
         let dt = new Date().getTime();
 
         return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-            let r = (dt + Math.random() * num) % num | 0;
-            dt = Math.floor(dt / num);
-            return (c == 'x' ? r : (r & 0x3 | 0x8)).toString(num);
+            let r = (dt + Math.random() * radix) % radix | 0;
+            dt = Math.floor(dt / radix);
+            return (c == 'x' ? r : (r & 0x3 | 0x8)).toString(radix);
         });
+    }
+
+    // Renders the rejected radix for the error message without letting a huge or
+    // odd value bloat it: finite numbers print as-is, everything else is shown
+    // type-annotated and clipped to 40 characters.
+    function formatRadixEcho(value) {
+        if (typeof value === "number" && Number.isFinite(value)) {
+            return String(value);
+        }
+        // JSON.stringify can throw (BigInt, circular refs) — fall back to String().
+        let rendered;
+        try {
+            rendered = JSON.stringify(value);
+        } catch {
+            rendered = undefined;
+        }
+        return `${typeof value} ${rendered ?? String(value)}`.slice(0, 40);
     }
 
     async function waitForCondition({ conditionCallback, onTrueCallback, messageCallback, timeout = 30000 }) {

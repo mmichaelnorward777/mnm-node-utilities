@@ -1519,7 +1519,7 @@ export default function getMcpTools(z, utils) {
       title: "Generate UUID",
       description: "Generates a unique identifier. Default algorithm 'rfc4122' is a crypto-random UUIDv4 via crypto.randomUUID() (radix ignored); pass 'pseudo' for the legacy time-seeded generator with configurable radix (collision-prone, opt-in only).",
       inputSchema: z.object({
-        radix: z.number().optional().default(16).describe("The radix for the generated characters, pseudo mode only (default 16)"),
+        radix: z.number().optional().default(16).describe("The radix for the generated characters — integer between 2 and 36, pseudo mode only (ignored for rfc4122; default 16); out-of-range fails with a clear error"),
         algorithm: z.enum(["pseudo", "rfc4122"]).optional().default("rfc4122").describe("'rfc4122' (default, crypto-random UUIDv4) or 'pseudo' (legacy time-seeded)")
       }),
       outputSchema: z.object({

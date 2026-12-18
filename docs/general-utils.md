@@ -17,14 +17,14 @@ npm run test-general-utils
 Generates a unique string identifier (UUID-formatted).
 
 *   **Arguments:**
-    *   `num` (`number`, optional): The radix for the generated characters (default `16` for hexadecimal). **Applies only to `pseudo` mode.**
+    *   `num` (`number`, optional): The radix for the generated characters — an **integer between 2 and 36** (default `16` for hexadecimal). **Applies only to `pseudo` mode.** Non-integers (e.g. `10.5`) and out-of-range values are rejected with a `RangeError` naming the 2–36 range; a numeric string that parses to an integer (e.g. `"16"`) is accepted, matching the legacy coercion.
     *   `algorithm` (`string`, optional): `"rfc4122"` (default) or `"pseudo"`.
-        *   `"rfc4122"` — cryptographically random UUIDv4 via `crypto.randomUUID()` (the `num` radix argument is ignored in this mode). Default since 4.0.0 — use this for anything needing real entropy (tokens, dedupe keys, security-adjacent IDs).
+        *   `"rfc4122"` — cryptographically random UUIDv4 via `crypto.randomUUID()` (the `num` radix argument is ignored in this mode — including an out-of-range value, unchanged). Default since 4.0.0 — use this for anything needing real entropy (tokens, dedupe keys, security-adjacent IDs).
         *   `"pseudo"` — the legacy time-seeded generator. Collision-prone (time seed + non-cryptographic `Math.random()`); kept only for consumers that explicitly depend on the old output shape or the configurable radix. Pass it explicitly.
 *   **Returns:**
     *   `string`: By default a spec-shaped UUIDv4 (e.g., `"e3b0c442-98fc-4a10-95b2-2b5a0e3c1f7d"`); in `"pseudo"` mode the legacy UUID-shaped alphanumeric string.
 *   **Throws:**
-    *   None.
+    *   `RangeError`: in `"pseudo"` mode when `num` is not an integer between 2 and 36 (previously the same invalid values surfaced as an opaque `RangeError: Invalid radix-… argument` from `Number.prototype.toString()`; the message is now explicit and thrown up front).
 
 #### 2. `waitForCondition({ conditionCallback, onTrueCallback, messageCallback, timeout })`
 
