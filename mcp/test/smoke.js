@@ -9,7 +9,7 @@
  *   2. tools/list metadata (outputSchema publication, _meta.group, isSync skips)
  *   3. primary-set tool calls incl. append/search-truncation/hash known vector/
  *      git read-only allow+block, permission-denied read-file
- *   4. --toolset all: 143 registered, callback registry lifecycle
+ *   4. --toolset all: 148 registered, callback registry lifecycle
  *      (register → list → get-status → clear), date-time-object content, base64
  *   5. MNM_TOOLSET env var
  *   6. custom toolset JSON file (bare array of urlNames)
@@ -223,6 +223,19 @@ async function main() {
     ok(nrBad.isError !== true && nrBad.structuredContent?.result?.statusOk === false && nrBad.structuredContent.result.runs.length === 0,
       "next-runs returns statusOk:false (not isError) for a bad expression", textOf(nrBad));
 
+    // 4e. mission #8 semver tools, now in the primary set, over the wire
+    const cv = await client.callTool({ name: "compare-versions", arguments: { a: "1.0.0-beta", b: "1.0.0" } });
+    ok(cv.structuredContent?.result?.statusOk === true && cv.structuredContent.result.result === -1,
+      "compare-versions: prerelease < release over MCP", textOf(cv));
+    const satOk = await client.callTool({ name: "satisfies-range", arguments: { version: "1.8.9", range: "^1.2.3" } });
+    ok(satOk.structuredContent?.result?.satisfied === true, "satisfies-range ^1.2.3 has 1.8.9 over MCP", textOf(satOk));
+    const satPre = await client.callTool({ name: "satisfies-range", arguments: { version: "1.2.4-beta", range: "^1.2.3" } });
+    ok(satPre.structuredContent?.result?.satisfied === false,
+      "satisfies-range: prerelease tuple rule over MCP (1.2.4-beta ∉ ^1.2.3)", textOf(satPre));
+    const satBad = await client.callTool({ name: "satisfies-range", arguments: { version: "1.0.0", range: "not-a-range" } });
+    ok(satBad.isError !== true && satBad.structuredContent?.result?.statusOk === false,
+      "satisfies-range returns statusOk:false (not isError) for a malformed range", textOf(satBad));
+
     // 4b. new-capability calls over the wire
     try {
       writeScratch();
@@ -266,12 +279,13 @@ async function main() {
     const { tools } = await client.listTools();
     const names = new Set(tools.map((t) => t.name));
     console.log(`[tools/list] ${tools.length} tools registered (--toolset all)`);
-    ok(tools.length === 143, "all: 143 async tools registered", `got ${tools.length}`);
+    ok(tools.length === 148, "all: 148 async tools registered", `got ${tools.length}`);
     ok(names.has("register-callback") && names.has("clear-callback-registry"), "all: registry tools present");
     ok(names.has("to-capitalize") && names.has("mime-types"), "all: dropped-by-primary tools present");
     ok(names.has("spawn-on-child-process"), "all: demoted spawn-on-child-process still opt-in registrable");
     ok(names.has("fetch-url") && names.has("hash-string") && names.has("parse-csv") && names.has("base64-encode"), "all: new secondary tools present");
     ok(names.has("parse-cron") && names.has("dates-between") && names.has("start-of-week") && names.has("end-of-month"), "all: mission #7 secondary date tools present");
+    ok(names.has("parse-version") && names.has("coerce-version") && names.has("increment-version"), "all: mission #8 secondary semver tools present");
     ok(!names.has("readdir-sync"), "all: isSync skips still apply");
 
     // annotations only visible on opt-in tools (fetch-url + callback registry)

@@ -13,6 +13,7 @@ import getNetworkUtils from './network-utils.js';
 import getGitUtils from './git-utils.js';
 import getStatsUtils from './stats-utils.js';
 import getDataUtils from './data-utils.js';
+import getSemverUtils from './semver-utils.js';
 // The MCP tool-descriptor layer now lives with the MCP server (moved out of the
 // repo root on 2026-12-14); re-exported here so the documented host contract
 // `import { getMcpTools } from 'mnm-node-utilities'` keeps working.
@@ -55,6 +56,7 @@ export default function getUtilities(config)  {
     const gitUtils = getGitUtils({ checkDirPathPermissions });
     const statsUtils = getStatsUtils();
     const dataUtils = getDataUtils();
+    const semverUtils = getSemverUtils();
 
 
 
@@ -72,6 +74,7 @@ export default function getUtilities(config)  {
         ...gitUtils,
         ...statsUtils,
         ...dataUtils,
+        ...semverUtils,
     }
 
 }

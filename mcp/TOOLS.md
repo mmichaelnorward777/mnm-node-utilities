@@ -6,15 +6,15 @@ what does each one do, and how do I use them?**
 
 ## How tool selection works
 
-The full catalog is 147 descriptors in
+The full catalog is 152 descriptors in
 [`tools/secondary-all-tools.js`](tools/secondary-all-tools.js)
 (moved from the repo root `tools.js` on 2026-12-14; the library's `index.js`
 still re-exports it as `getMcpTools`). From that catalog the server registers:
 
 | `--toolset` value / `MNM_TOOLSET` | Registered | Contents |
 |---|---|---|
-| `primary` (**default**) | **46** | Curated agent set — everything below in [Primary reference](#primary-reference-46-tools-default) |
-| `all` | **143** | Full catalog plus the 8 callback-registry tools, minus the 12 `isSync` variants (always skipped — each has an async counterpart) |
+| `primary` (**default**) | **48** | Curated agent set — everything below in [Primary reference](#primary-reference-48-tools-default) |
+| `all` | **148** | Full catalog plus the 8 callback-registry tools, minus the 12 `isSync` variants (always skipped — each has an async counterpart) |
 | `<path.json>` | exactly what you list | JSON array of `urlName`s or `{ "tools": [...] }`; unknown names fail the boot |
 
 The 12 `isSync` variants (`readdir-sync`, `read-file-sync`, `append-file-sync`, …)
@@ -32,7 +32,7 @@ console.log([...names].sort().join('\n'));
 "
 ```
 
-That prints the catalog's 147 names. Eight more appear only after the callback
+That prints the catalog's 152 names. Eight more appear only after the callback
 registry is initialized at server boot: `register-callback`,
 `get-callback-status`, `remove-callback`, `list-callbacks`,
 `clear-callback-registry`, plus callback-id versions of `moderator`,
@@ -91,7 +91,7 @@ guards the load-bearing names.
 
 ---
 
-## Primary reference (46 tools — default)
+## Primary reference (48 tools — default)
 
 ### Date & time (8) — deterministic math only; formatting was judged native-LLM work
 | Tool | Arguments | Returns |
@@ -185,13 +185,18 @@ guards the load-bearing names.
 - `join` — relational inner/left join on a key.
 - `compact` — recursively prune nulls/empties (also a context-saver).
 
+### Semver (2) — range/prerelease precedence silent-error zone
+- `compare-versions` — canonical semver precedence (`-alpha < -alpha.1 < -beta < release`, build ignored) → `-1|0|1`.
+- `satisfies-range` — node-semver ranges: `^ ~ > >= < <= =`, x-ranges, AND-by-space, `||`, hyphen `A - B`; prereleases only match via same-tuple comparators.
+
 *(percentile, linear-regression, moving-average, histogram-bins, bucket-time-series,
-count-by, unique-by, partition, chunk, flatten, pick, omit, rename-keys are the
-secondary stats/data tools — available with `--toolset all`.)*
+count-by, unique-by, partition, chunk, flatten, pick, omit, rename-keys, plus the
+semver `parse-version`/`coerce-version`/`increment-version`, are the secondary
+stats/data/semver tools — available with `--toolset all`.)*
 
-## `--toolset all` — the 97 additional tools
+## `--toolset all` — the 100 additional tools
 
-Full argument-level reference for all 143 lives in
+Full argument-level reference for all 148 lives in
 [`docs/mcp.md`](../docs/mcp.md); this is the map of what you *gain* beyond
 primary and what to watch:
 
@@ -206,6 +211,7 @@ primary and what to watch:
 | URL | 3 | `url-constructor`, `object-to-dot-notation`, `dot-notation-to-object` |
 | Hash | 1 | `hash-string` (`hash-file` is primary; string hashing needs no permission gate) |
 | Network | 1 | `fetch-url` — ⚠️ **double-gated**: also requires the `networkAllowedHosts` config (`--allowed-hosts`); with no grants it denies every request. Fail-closed host allowlist + SSRF controls: [`docs/network-utils.md`](../docs/network-utils.md) |
+| Semver | 3 | `parse-version`, `coerce-version`, `increment-version` — the library pair-mates of the two primary range tools; contracts in [`docs/semver-utils.md`](../docs/semver-utils.md) |
 | **Callback subsystem** | **5** (+3 in General) | `register-callback`, `get-callback-status`, `remove-callback`, `list-callbacks`, `clear-callback-registry`. ⚠️ **`register-callback` accepts arbitrary function code** — genuinely powerful (chunk-process large datasets server-side without piping them through model context), genuinely sharp. Excluded from `primary` by design; opt in only in trusted deployments |
 
 > Removed from the catalog on 2026-12-16: `create-json-file-object` — over MCP

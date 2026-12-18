@@ -129,6 +129,7 @@ CLI Tools
     - [Git Utils](#git-utils)
     - [Stats Utils](#stats-utils)
     - [Data Utils](#data-utils)
+    - [Semver Utils](#semver-utils)
 4. [Testing](#testing)
 5. [MCP Server Integration](#mcp-server-integration)
 6. [License](#license)
@@ -2083,6 +2084,26 @@ npm run test-data-utils
 
 ---
 
+## Semver Utils
+
+Zero-dependency **semantic versioning** — semver.org v2.0.0 grammar with node-semver range semantics. Range matching and prerelease precedence is a top silent-error zone; these functions compute it deterministically. Pure, **never throws** — every function returns a `{ statusOk, … }` envelope; a malformed version *or range* yields `statusOk:false` (fail-closed, never a silent `satisfied:false`). Optional single `v`/`=` prefix; build metadata ignored for precedence; prereleases satisfy a range only via a same-`major.minor.patch`-tuple prerelease comparator. Full detail in [`docs/semver-utils.md`](docs/semver-utils.md).
+
+### Testing the Module
+
+```bash
+npm run test-semver-utils
+```
+
+### API Reference
+
+*   **`parseVersion(input)`** → `{ statusOk, version, raw, major, minor, patch, prerelease, build }`.
+*   **`compareVersions(a, b)`** → `{ statusOk, result: -1|0|1 }` — canonical §11 precedence (`-alpha < -alpha.1 < -beta < release`; build ignored).
+*   **`satisfiesRange(version, range)`** → `{ statusOk, satisfied }` — `^ ~ > >= < <= =`, x-ranges, AND-by-space, `||`, hyphen `A - B`.
+*   **`coerceVersion(input)`** → `{ statusOk, version }` — first version-shaped substring, zero-padded (`"v2"` → `2.0.0`).
+*   **`incrementVersion(version, release, opts)`** → `{ statusOk, version }` — node-semver inc (`major|minor|patch|premajor|preminor|prepatch|prerelease` + optional identifier; bare string or `{ identifier }`).
+
+---
+
 ## Testing
 
 Each module has its own test suite. You can test for specific modules using the scripts defined in `package.json`.
@@ -2091,6 +2112,7 @@ Each module has its own test suite. You can test for specific modules using the 
 ### Run Specific Module Tests
 ```bash
 npm run test-date
+npm run test-cron-utils
 npm run test-file-system
 npm run test-general-utils
 npm run test-json-utils
@@ -2101,6 +2123,9 @@ npm run test-url-utils
 npm run test-hash-utils
 npm run test-git-utils
 npm run test-network-utils
+npm run test-stats-utils
+npm run test-data-utils
+npm run test-semver-utils
 ```
 
 ---
@@ -2193,8 +2218,8 @@ paths can be passed inline (`--allowed-paths` / `MNM_ALLOWED_PATHS`) or via a
 JSON config file (`--config <path>` / `MNM_CONFIG`), and network grants for
 `fetch-url` via `--allowed-hosts` / config `networkAllowedHosts` /
 `MNM_ALLOWED_HOSTS` — the toolset selector (`--toolset primary|all|<json-file>`
-/ `MNM_TOOLSET`, defaulting to a curated **46**-tool agent set instead of the
-full **143** to keep MCP client context small — see
+/ `MNM_TOOLSET`, defaulting to a curated **48**-tool agent set instead of the
+full **148** to keep MCP client context small — see
 [`mcp/TOOLS.md`](mcp/TOOLS.md) for the tool-by-tool reference), and the
 **fail-closed boot** rule: without an explicit path grant the server refuses
 to start (the old warn-and-serve auto-safe-paths fallback is opt-in via
@@ -2202,7 +2227,7 @@ to start (the old warn-and-serve auto-safe-paths fallback is opt-in via
 to auto-detected locations). Container/systemd deployment posture — with the
 honest framing that OS-level isolation, not the permission model, is the real
 security boundary — is in [`mcp/DEPLOYMENT.md`](mcp/DEPLOYMENT.md). The full
-tool-descriptor catalog (147 descriptors) lives at
+tool-descriptor catalog (152 descriptors) lives at
 [`mcp/tools/secondary-all-tools.js`](mcp/tools/secondary-all-tools.js);
 `index.js` still exports `getMcpTools` from there, so the integration code
 above is unchanged.

@@ -4,7 +4,7 @@ This module provides a set of tools for use with the Model Context Protocol (MCP
 
 ## Overview
 
-The MCP Tools module exposes **149 unique utility functions** organized into categories (2026-12-16: hash, gated network fetch, read-only git, and fs search/glob/append added; `create-json-file-object` dropped — non-serializable over MCP. 2026-12-17: **stats-utils** (statistics/percentile/linear-regression/moving-average/shannon-entropy/histogram-bins/bucket-time-series) and **data-utils** (group-by/count-by/aggregate/join/unique-by/partition/chunk/flatten/pick/omit/rename-keys/compact) added — full argument-level detail in [`docs/stats-utils.md`](stats-utils.md) and [`docs/data-utils.md`](data-utils.md). 2026-12-18: **date arithmetic & cron** added — add-subtract-date/dates-between/add-business-days/start-of-week/end-of-week/start-of-month/end-of-month/parse-cron/next-runs, detail in [`docs/date-utils.md`](date-utils.md)):
+The MCP Tools module exposes **154 unique utility functions** organized into categories (2026-12-16: hash, gated network fetch, read-only git, and fs search/glob/append added; `create-json-file-object` dropped — non-serializable over MCP. 2026-12-17: **stats-utils** (statistics/percentile/linear-regression/moving-average/shannon-entropy/histogram-bins/bucket-time-series) and **data-utils** (group-by/count-by/aggregate/join/unique-by/partition/chunk/flatten/pick/omit/rename-keys/compact) added — full argument-level detail in [`docs/stats-utils.md`](stats-utils.md) and [`docs/data-utils.md`](data-utils.md). 2026-12-18: **date arithmetic & cron** added — add-subtract-date/dates-between/add-business-days/start-of-week/end-of-week/start-of-month/end-of-month/parse-cron/next-runs, detail in [`docs/date-utils.md`](date-utils.md). 2026-12-18: **semver-utils** added — parse-version/compare-versions/satisfies-range/coerce-version/increment-version, detail in [`docs/semver-utils.md`](semver-utils.md)):
 
 | Category | Count | Description |
 |----------|-------|-------------|
@@ -21,6 +21,7 @@ The MCP Tools module exposes **149 unique utility functions** organized into cat
 | Git Utils | 1 | `git-read-only` — allowlisted read-only subcommands, shell-free |
 | Stats Utils | 7 | Zero-dep descriptive statistics + `shannon-entropy` (see [`docs/stats-utils.md`](stats-utils.md)) |
 | Data Utils | 12 | Bulk shaping: group-by/aggregate/join/compact et al. (see [`docs/data-utils.md`](data-utils.md)) |
+| Semver Utils | 5 | Parse/compare/satisfies/coerce/increment — semver.org grammar + node-semver ranges (see [`docs/semver-utils.md`](semver-utils.md)) |
 
 ## Using MCP Tools
 
@@ -1413,6 +1414,65 @@ Checks if a URL contains the domain of another URL.
   - `mainUrl` (`string`): Main domain URL
   - `subUrl` (`string`): URL to check
 - **Returns:** `boolean` - True if subUrl is a subdomain of mainUrl
+
+---
+
+## Semver Utils
+
+Zero-dependency semver: strict parsing, canonical §11 precedence, node-semver
+range matching. All return `{ statusOk, … }` envelopes and **never throw**;
+malformed input (including malformed **ranges**) yields `statusOk:false`
+(fail-closed, never a silent `satisfied:false`). Shared contracts — optional
+single `v`/`=` prefix; no leading zeros in numeric identifiers; build metadata
+ignored for precedence; prereleases only satisfy a range when a comparator
+carries a prerelease on the same `major.minor.patch` tuple.
+
+### 1. `parseVersion`
+
+Strict parse into components + normalized version (build stripped).
+
+- **Tool Name:** `parse-version`
+- **Arguments:**
+  - `version` (`string` | `number`): e.g. `"1.2.3-beta.1+build.5"`, `"v1.2.3"`
+- **Returns:** `{ statusOk, version, raw, major, minor, patch, prerelease: string[], build: string[] }`
+
+### 2. `compareVersions`
+
+Canonical precedence → `-1 | 0 | 1`. `1.0.0-alpha < 1.0.0-alpha.1 <
+1.0.0-alpha.beta < 1.0.0-beta < 1.0.0-beta.2 < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0`; build ignored.
+
+- **Tool Name:** `compare-versions`
+- **Arguments:**
+  - `a` (`string` | `number`), `b` (`string` | `number`): versions to compare
+- **Returns:** `{ statusOk, result: -1|0|1 }`
+
+### 3. `satisfiesRange`
+
+node-semver ranges: `^ ~ > >= < <= =`, x-ranges (`1.2.x`, `1.x`, `*`), AND-by-space, `||` unions, hyphen ranges `A - B`. `1.2.3-beta ∈ ">=1.2.3-alpha <1.3.0"` but `∉ "^1.2.3"`; `1.0.0-beta ∉ "*"`.
+
+- **Tool Name:** `satisfies-range`
+- **Arguments:**
+  - `version` (`string` | `number`): version to test
+  - `range` (`string`): e.g. `"^1.2.3 || ~2.0.0"`
+- **Returns:** `{ statusOk, satisfied }`
+
+### 4. `coerceVersion`
+
+First version-shaped substring, zero-padded (`"v2"`→`2.0.0`, `"version 1.2"`→`1.2.0`, `"2.2.3-rc.2"`→`2.2.3-rc.2`).
+
+- **Tool Name:** `coerce-version`
+- **Arguments:**
+  - `input` (`string` | `number`): arbitrary text
+- **Returns:** `{ statusOk, version, raw }`
+
+### 5. `incrementVersion`
+
+node-semver `inc`: `major|minor|patch|premajor|preminor|prepatch|prerelease` + optional `identifier`. `1.2.3-beta →major→ 1.0.0` (pre drops, no bump); `1.2.3 →prerelease(beta)→ 1.2.4-beta.0`; `1.2.3-beta.1 →prerelease(beta)→ 1.2.3-beta.2`; `"alpha"` restarts the counter.
+
+- **Tool Name:** `increment-version`
+- **Arguments:**
+  - `version` (`string` | `number`), `release` (enum), `identifier` (`string`, optional, `[0-9A-Za-z-]+`)
+- **Returns:** `{ statusOk, version }`
 
 ---
 

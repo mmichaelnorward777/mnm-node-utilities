@@ -3,8 +3,8 @@
 A self-contained [Model Context Protocol](https://modelcontextprotocol.io) server
 (stdio transport) that exposes the [`mnm-node-utilities`](../README.md) utility
 library to any MCP client (Claude Desktop, IDE extensions, the MCP
-Inspector, …) — by default through a curated 46-tool surface sized for agent
-context budgets, with the full 143-tool catalog one flag away.
+Inspector, …) — by default through a curated 48-tool surface sized for agent
+context budgets, with the full 148-tool catalog one flag away.
 
 **Docs map**
 
@@ -12,7 +12,7 @@ context budgets, with the full 143-tool catalog one flag away.
 |---|---|
 | install, configure allowed paths/hosts, wire into a client | this README |
 | see every tool, its arguments, and what the toolsets contain | [`TOOLS.md`](TOOLS.md) |
-| read the argument-level catalog of all 140 MCP-exposed functions | [`docs/mcp.md`](../docs/mcp.md) |
+| read the argument-level catalog of all 145 MCP-exposed functions | [`docs/mcp.md`](../docs/mcp.md) |
 | deploy hardened (container/systemd, the honest threat model) | [`DEPLOYMENT.md`](DEPLOYMENT.md) |
 | hand off repo state to the next session | [`current-agenda.md`](../current-agenda.md) |
 
@@ -164,7 +164,7 @@ granted an IP literal or `localhost`); body streamed with `maxBytes` cap and
 
 ## Toolsets — which tools get registered
 
-Not every deployment needs all 143 tools; 143 tool schemas cost an MCP client
+Not every deployment needs all 148 tools; 148 tool schemas cost an MCP client
 ~23,000 tokens of context per conversation. The server therefore defaults to a
 **curated reduced set** and lets you select the full catalog or a custom list,
 using the same argument/env pattern as the allowed-paths config:
@@ -174,18 +174,18 @@ using the same argument/env pattern as the allowed-paths config:
 | `--toolset <name\|path>` | `primary` (default), `all`, or path to a JSON file of `urlName`s |
 | `MNM_TOOLSET` | same values (CLI arg wins) |
 
-- **`primary` (default)** — the 46-tool curated set in
+- **`primary` (default)** — the 48-tool curated set in
   [`tools/primary-reduced.js`](tools/primary-reduced.js): permission-gated
   file system (incl. `append-file`, `search-in-files`, `find-files-by-pattern`),
   sandboxed exec, entropy (`generate-uuid`), deterministic date/timezone math
-  (incl. DST-safe date arithmetic + cron `next-runs`),
-  URL decomposition, bulk data operations, `hash-file`, `git-read-only`, and
+  (incl. DST-safe date arithmetic + cron `next-runs`), semver
+  compare/satisfies, URL decomposition, bulk data operations, `hash-file`, `git-read-only`, and
   `parse-validated-json`. Pure string/case transforms, duplicated helpers,
   whole-table dumps, the callback subsystem, `spawn-on-child-process` (zombie
   factory over MCP — demoted 2026-12-16), and `fetch-url` (needs operator
   host grants) are **not registered by default** — roughly 70% less client
   context, no loss of agent-critical capability.
-- **`all`** — the entire catalog (143 async tools; the 12 `isSync` variants
+- **`all`** — the entire catalog (148 async tools; the 12 `isSync` variants
   are always skipped per the host contract), including the callback/registry
   tools. Note `register-callback` accepts arbitrary function code — expose it
   only in trusted deployments.
@@ -205,7 +205,7 @@ Tool selection happens in the server's registration loop only — `tools.js`'s
 successor, the full catalog, is untouched:
 
 ```
-mcp/tools/secondary-all-tools.js   the complete 147-descriptor catalog
+mcp/tools/secondary-all-tools.js   the complete 152-descriptor catalog
                                    (moved from the repo root `tools.js`;
                                    root `index.js` still re-exports it as
                                    `getMcpTools` for external hosts)
@@ -216,7 +216,7 @@ mcp/tools/primary-reduced.js       the curated default list (edit this to
 ## Behavior notes
 
 - **Registered tools:** depends on the [toolset](#toolsets--which-tools-get-registered) —
-  **46** by default (`primary`), **143** with `all` (155 total names: 147
+  **48** by default (`primary`), **148** with `all` (160 total names: 152
   catalog descriptors + 8 added by the callback registry). The 12
   `isSync: true` variants (e.g. `readdir-sync`, `read-file-sync`) are always
   skipped during registration per the documented host contract — each has an
@@ -243,8 +243,8 @@ mcp/
 ├── package.json     owns @modelcontextprotocol/sdk + zod (NOT the repo root)
 ├── server.js        transport + registration + configuration only
 ├── tools/
-│   ├── secondary-all-tools.js   full 138-descriptor catalog (moved from root tools.js)
-│   └── primary-reduced.js       curated default list of 43 urlNames
+│   ├── secondary-all-tools.js   full 152-descriptor catalog (moved from root tools.js)
+│   └── primary-reduced.js       curated default list of 48 urlNames
 ├── TOOLS.md                     per-tool reference + toolset/custom-set usage
 ├── Dockerfile                   hardened non-root container image (see DEPLOYMENT.md)
 ├── DEPLOYMENT.md                container/systemd posture + honest threat model
@@ -260,8 +260,8 @@ npm test
 ```
 
 Spawns `server.js` over stdio across toolset modes and config channels and
-asserts (67 checks): default registration equals the curated primary set
-exactly (43); `--toolset all` registers 134 with the callback registry
+asserts (99 checks): default registration equals the curated primary set
+exactly (48); `--toolset all` registers 148 with the callback registry
 lifecycle (register → list → status → clear); `MNM_TOOLSET` env and a custom
 toolset JSON file are honored; unknown toolset values/names fail closed;
 oversized `tools/call` argument structures are rejected (InvalidParams)
@@ -270,8 +270,10 @@ without killing the server; `fetch-url` gating against a loopback test server
 `networkAllowedHosts` echo grants, a redirect escaping the allowlist is
 rejected per hop); permission checks inside/outside the allowed set; a
 permission-denied `read-file` call; the `url-to-query-string-object`
-object/null shapes; `--allowed-paths`, `--config`, and `MNM_CONFIG` permission
-echoing; and missing/malformed config files exiting with errors. Graceful
-shutdown (SIGINT → exit 0) is asserted in the CI ubuntu job — external
-signals are not deliverable to the spawned server on Windows, so the check
+object/null shapes; primary-wire checks for the stats/data, DST-safe
+date/cron, and semver compare/satisfies tools; `--allowed-paths`, `--config`,
+and `MNM_CONFIG` permission echoing; and missing/malformed config files exiting
+with errors. Graceful shutdown (SIGINT → exit 0) is asserted in the CI ubuntu
+job — external signals are not deliverable to the spawned server on Windows, so
+the check
 skips there.

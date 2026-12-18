@@ -18,6 +18,7 @@
     "git-utils.js",
     "stats-utils.js",
     "data-utils.js",
+    "semver-utils.js",
     "mcp/tools/secondary-all-tools.js",
     "callbacks-registry.js",
     "helpers/",
@@ -37,7 +38,8 @@
     "test-git-utils": "node ./test/git-utils-test.js",
     "test-network-utils": "node ./test/network-utils-test.js",
     "test-stats-utils": "node ./test/stats-utils-test.js",
-    "test-data-utils": "node ./test/data-utils-test.js"
+    "test-data-utils": "node ./test/data-utils-test.js",
+    "test-semver-utils": "node ./test/semver-utils-test.js"
   },
   "keywords": [
     "nodejs",

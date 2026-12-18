@@ -1,6 +1,7 @@
 /**
- * The COMPLETE MCP tool-descriptor catalog for mnm-node-utilities (147 descriptors;
- * the callback registry adds 8 more at runtime → 155 total, 142 registrable).
+ * The COMPLETE MCP tool-descriptor catalog for mnm-node-utilities (152 descriptors;
+ * the callback registry adds 8 more at runtime → 160 total names, 148 registrable
+ * — the 12 isSync variants ship as library calls per the host contract).
  *
  * Relocated here from the repository root (`tools.js`) on 2026-12-14 so the MCP
  * tool layer lives with the MCP server. The root `index.js` still re-exports
@@ -2969,6 +2970,119 @@ export default function getMcpTools(z, utils) {
       metadata: { group: "date-utillities" },
       handler: async ({ expression, timeZone, count, after }) => {
         const result = utils.nextRuns(expression, timeZone, count, { after });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    // SEMVER (mission #8, 2026-12-18) — node-semver-compatible precedence &
+    // range matching; contracts documented in docs/semver-utils.md.
+    parseVersion: {
+      urlName: "parse-version",
+      title: "Parse Semver Version",
+      description: "Strict semver.org parse (optional single leading \"v\"/\"=\"). Enforces no-leading-zero numeric identifiers, valid prerelease/build dot-lists. Returns normalized version (no build), components, prerelease identifiers (as strings) and build metadata. Invalid → statusOk:false, never throws.",
+      inputSchema: z.object({
+        version: z.union([z.string(), z.number()]).describe("Version string, e.g. \"1.2.3-beta.1+build.5\" or \"v1.2.3\"")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          version: z.string().optional().describe("Normalized (no build metadata)"),
+          raw: z.string().optional(),
+          major: z.number().optional(),
+          minor: z.number().optional(),
+          patch: z.number().optional(),
+          prerelease: z.array(z.string()).optional(),
+          build: z.array(z.string()).optional()
+        })
+      }),
+      metadata: { group: "semver-utillities" },
+      handler: async ({ version }) => {
+        const result = utils.parseVersion(version);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    compareVersions: {
+      urlName: "compare-versions",
+      title: "Compare Semver Versions",
+      description: "Canonical semver precedence (spec §11): numeric major/minor/patch; a release outranks its prereleases; prerelease identifiers compare left-to-right — numeric identifiers < alphanumeric, numbers by value, strings by ASCII; longer identifier sets outrank their prefix. Build metadata is IGNORED (1.0.0+a == 1.0.0+b). → result: -1|0|1.",
+      inputSchema: z.object({
+        a: z.union([z.string(), z.number()]).describe("Left version"),
+        b: z.union([z.string(), z.number()]).describe("Right version")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          result: z.number().int().min(-1).max(1).optional().describe("-1 | 0 | 1")
+        })
+      }),
+      metadata: { group: "semver-utillities" },
+      handler: async ({ a, b }) => {
+        const result = utils.compareVersions(a, b);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    satisfiesRange: {
+      urlName: "satisfies-range",
+      title: "Satisfies Semver Range",
+      description: "node-semver range matching: ^ ~ > >= < <= = comparators, x-ranges (* x X and omitted parts), AND-by-space, union with \"||\", hyphen ranges \"A - B\". Prerelease rule: a version with a prerelease satisfies a set ONLY if a comparator in that set has a prerelease on the SAME major.minor.patch tuple (1.2.3-beta ∈ \">=1.2.3-alpha <1.3.0\" but NOT in \"^1.2.3\"; 1.0.0-beta ∉ \"*\"). Malformed version OR range → statusOk:false (fail-closed, never a silent false).",
+      inputSchema: z.object({
+        version: z.union([z.string(), z.number()]).describe("Version to test"),
+        range: z.string().describe("Range, e.g. \"^1.2.3 || ~2.0.0\", \"1.2 - 2.3.4\", \">=1.2.3-alpha <1.3.0\"")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          satisfied: z.boolean().optional()
+        })
+      }),
+      metadata: { group: "semver-utillities" },
+      handler: async ({ version, range }) => {
+        const result = utils.satisfiesRange(version, range);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    coerceVersion: {
+      urlName: "coerce-version",
+      title: "Coerce Version String",
+      description: "Extract the first version-shaped substring from arbitrary text (\"release v2\" → 2.0.0, \"version 1.2\" → 1.2.0, \"2.2.3-rc.2\" → 2.2.3-rc.2), padding missing components with 0. A prerelease is kept only when all three numeric parts are present; build metadata dropped; no digits → statusOk:false.",
+      inputSchema: z.object({
+        input: z.union([z.string(), z.number()]).describe("Arbitrary string (or number) to coerce")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          version: z.string().optional(),
+          raw: z.string().optional()
+        })
+      }),
+      metadata: { group: "semver-utillities" },
+      handler: async ({ input }) => {
+        const result = utils.coerceVersion(input);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    incrementVersion: {
+      urlName: "increment-version",
+      title: "Increment Semver Version",
+      description: "node-semver inc semantics: release ∈ major|minor|patch|premajor|preminor|prepatch|prerelease with optional prerelease identifier. Prerelease + major/minor/patch drops the prerelease WITHOUT bumping (1.2.3-beta→major→1.0.0). prerelease on a release bumps patch first (1.2.3→1.2.4-beta.0 with identifier); same identifier bumps the trailing number (1.2.3-beta.1→1.2.3-beta.2); different identifier restarts the counter (→1.2.3-alpha.0). Build metadata dropped.",
+      inputSchema: z.object({
+        version: z.union([z.string(), z.number()]).describe("Version to bump"),
+        release: z.enum(["major", "minor", "patch", "premajor", "preminor", "prepatch", "prerelease"]).describe("Release type"),
+        identifier: z.string().optional().describe("Prerelease identifier (e.g. \"beta\"); must match [0-9A-Za-z-]+")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          version: z.string().optional()
+        })
+      }),
+      metadata: { group: "semver-utillities" },
+      handler: async ({ version, release, identifier }) => {
+        const result = utils.incrementVersion(version, release, { identifier });
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     }
