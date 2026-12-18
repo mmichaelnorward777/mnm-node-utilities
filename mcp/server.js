@@ -56,9 +56,10 @@ import { readFileSync } from "node:fs";
 import process from "node:process";
 import http from "node:http";
 import crypto from "node:crypto";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 import getUtilities, { initializeCallbackRegistry } from "../index.js";
@@ -311,6 +312,7 @@ function parseCliArgs(argv) {
 function resolveConfiguration(cli) {
   let userAllowedPaths = undefined;
   let networkAllowedHosts = undefined;
+  let usingAutoPaths = false;
 
   if (cli.allowedJson !== undefined) {
     log("userAllowedPaths: inline JSON from --allowed-paths");
@@ -333,6 +335,7 @@ function resolveConfiguration(cli) {
   if (userAllowedPaths === undefined) {
     const autoEnv = ["1", "true", "yes"].includes((process.env.MNM_ALLOW_AUTO_PATHS || "").toLowerCase());
     if (cli.allowAutoPaths || autoEnv) {
+      usingAutoPaths = true;
       log("WARNING: no allowed paths configured; --allow-auto-paths/MNM_ALLOW_AUTO_PATHS given.");
       log("WARNING: falling back to the library's auto-detected safe writable paths,");
       log('WARNING: which are granted FULL "rwdx" permissions. See mcp/README.md before trusting this mode.');
@@ -357,7 +360,7 @@ function resolveConfiguration(cli) {
     log("NOTE: no network hosts configured (--allowed-hosts / config networkAllowedHosts / MNM_ALLOWED_HOSTS); fetch-url will DENY every request.");
   }
 
-  return { userAllowedPaths, networkAllowedHosts };
+  return { userAllowedPaths, networkAllowedHosts, usingAutoPaths };
 }
 
 /**
@@ -519,6 +522,80 @@ function registerTools(server, tools) {
   }
 
   return { registered, groups };
+}
+
+/**
+ * Standard MCP resources (mission #6c) — read-only state a client can browse
+ * WITHOUT a tool call. Everything here is non-secret posture (no bearer token,
+ * no file contents beyond permission-gated trees):
+ *   mnm://allowed-paths — the active path grants exactly as the permission engine holds them
+ *   mnm://config        — versions, transport, active toolset, network grants, grant mode
+ *   mnm://tree/{path}   — permission-gated directory tree; `path` is
+ *                         encodeURIComponent(absolute dir). Reads re-check the
+ *                         grant, so a crafted URI can never escape the allowlist.
+ */
+function registerResources(server, ctx) {
+  const { utils, toolSetLabel, toolsRegistered, transport, networkAllowedHosts, usingAutoPaths } = ctx;
+
+  const jsonResource = (uri, payload) => ({
+    contents: [{ uri, mimeType: "application/json", text: JSON.stringify(payload, null, 2) }]
+  });
+
+  server.registerResource(
+    "allowed-paths",
+    "mnm://allowed-paths",
+    {
+      title: "Granted filesystem paths",
+      description: "The active userAllowedPaths grants (path + permission flags) exactly as the permission engine holds them. Nothing outside these paths is reachable by this server."
+    },
+    async () => jsonResource("mnm://allowed-paths", utils.getUserAllowedPaths())
+  );
+
+  server.registerResource(
+    "server-config",
+    "mnm://config",
+    {
+      title: "Active server configuration",
+      description: "Runtime posture without secrets: versions, transport, active toolset, registered-tool count, network grants (null = fail-closed deny-all), path-grant mode."
+    },
+    async () => jsonResource("mnm://config", {
+      serverName: SERVER_NAME,
+      serverVersion: mcpVersion,
+      libraryVersion,
+      transport,
+      toolset: toolSetLabel,
+      toolsRegistered,
+      networkAllowedHosts: networkAllowedHosts ?? null,
+      pathGrantMode: usingAutoPaths ? "auto-safe-paths (FULL rwdx)" : "explicit-grants"
+    })
+  );
+
+  const treeUriFor = (dir) => `mnm://tree/${encodeURIComponent(dir)}`;
+  server.registerResource(
+    "directory-tree",
+    new ResourceTemplate("mnm://tree/{path}", {
+      // Browsable listing: one entry per read-granted path — non-granted paths
+      // are never advertised and re-checked on read.
+      list: async () => ({
+        resources: utils
+          .getUserAllowedPaths()
+          .filter((grant) => grant.read)
+          .map((grant) => ({ uri: treeUriFor(grant.path), name: `tree: ${grant.path}`, mimeType: "application/json" }))
+      })
+    }),
+    {
+      title: "Permission-gated directory tree",
+      description: "Directory tree without a tool call. {path} = encodeURIComponent(absolute directory). Denied Access on anything outside the grants."
+    },
+    async (uri, variables) => {
+      const dir = decodeURIComponent(String(variables.path ?? ""));
+      if (!dir || !utils.checkDirPathPermissions(dir, "read")) {
+        throw new McpError(ErrorCode.InvalidParams, `Denied Access Error: read permission denied for "${dir}"`);
+      }
+      const tree = await utils.tree({ root: dir }); // r-gated + fail-safe caps
+      return { contents: [{ uri: uri.toString(), mimeType: "application/json", text: JSON.stringify(tree, null, 2) }] };
+    }
+  );
 }
 
 // Hard ceiling on the size of tools/call argument structures (SDK-side guard
@@ -741,7 +818,7 @@ function installShutdown({ closeAll }) {
 
 async function main() {
   const cli = parseCliArgs(process.argv.slice(2));
-  const { userAllowedPaths, networkAllowedHosts } = resolveConfiguration(cli);
+  const { userAllowedPaths, networkAllowedHosts, usingAutoPaths } = resolveConfiguration(cli);
   const toolSet = resolveToolSet(cli);
   const transportCfg = resolveTransport(cli);
 
@@ -763,6 +840,16 @@ async function main() {
       { maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS }
     );
     const { registered, groups } = registerTools(server, selected);
+    // Read-only MCP resources (mission #6c) on every server instance — stdio's
+    // single server and each streamable-http session server alike.
+    registerResources(server, {
+      utils,
+      toolSetLabel: toolSet.label,
+      toolsRegistered: registered,
+      transport: transportCfg.transport,
+      networkAllowedHosts,
+      usingAutoPaths
+    });
     return { server, registered, groups };
   };
 

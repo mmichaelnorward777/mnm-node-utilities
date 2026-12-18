@@ -9,7 +9,7 @@
  *   2. tools/list metadata (outputSchema publication, _meta.group, isSync skips)
  *   3. primary-set tool calls incl. append/search-truncation/hash known vector/
  *      git read-only allow+block, permission-denied read-file
- *   4. --toolset all: 149 registered, callback registry lifecycle
+ *   4. --toolset all: 165 registered, callback registry lifecycle
  *      (register → list → get-status → clear), date-time-object content, base64
  *   5. MNM_TOOLSET env var
  *   6. custom toolset JSON file (bare array of urlNames)
@@ -24,6 +24,11 @@
  *      401 without/with-wrong token; real SDK StreamableHTTP client connects,
  *      lists primary, calls a tool) — mission 2h
  *  13. graceful shutdown on SIGINT (POSIX only — Windows cannot deliver it)
+ *  14. MCP resources (allowed-paths / config / permission-gated tree template)
+ *      — mission #6c
+ *  15. notifications/progress streamed on long ops when the call carries a
+ *      progress token — mission #6b
+ *  16. continuation cursors on search-in-files / find-files-by-pattern — mission #6d
  *
  * Run:  npm test   (from the mcp/ folder)
  */
@@ -33,7 +38,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { spawnSync, spawn } from "node:child_process";
-import { writeFileSync, unlinkSync } from "node:fs";
+import { writeFileSync, unlinkSync, mkdirSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -245,6 +250,20 @@ async function main() {
     ok(strip.structuredContent?.result === "Hi there\n&",
       "strip-html extracts text (markup/script/comment dropped, entity decoded)", JSON.stringify(strip.structuredContent));
 
+    // 4g. mission #11 primary additions over the wire
+    const tcsv = await client.callTool({ name: "to-csv", arguments: { rows: [{ a: "x,y", b: 'q"' }] } });
+    ok(tcsv.structuredContent?.result === 'a,b\n"x,y","q"""',
+      "to-csv quotes on demand + doubles internal quotes (parse-csv inverse)", textOf(tcsv));
+    const fn = await client.callTool({ name: "format-number", arguments: { value: 1234.567, locale: "de-DE" } });
+    ok(fn.structuredContent?.result?.statusOk === true && fn.structuredContent.result.formatted === "1.234,567",
+      "format-number Intl locale separators over MCP", textOf(fn));
+    const cr = await client.callTool({ name: "contrast-ratio", arguments: { foreground: "#767676", background: "#ffffff" } });
+    ok(cr.structuredContent?.result?.ratio === 4.54 && cr.structuredContent.result.wcag.AA_normal === true,
+      "contrast-ratio WCAG boundary vector (#767676 on white = 4.54)", textOf(cr));
+    const fnBad = await client.callTool({ name: "format-number", arguments: { value: "not a number" } });
+    ok(fnBad.isError !== true && fnBad.structuredContent?.result?.statusOk === false,
+      "format-number returns statusOk:false (not isError) for non-numeric input", textOf(fnBad));
+
     // 4b. new-capability calls over the wire
     try {
       writeScratch();
@@ -273,6 +292,70 @@ async function main() {
       const gm = globbed.structuredContent?.result?.matches ?? [];
       ok(gm.length === 3 && gm.every((m) => m.startsWith("smoke-")), "find-files-by-pattern lists the scratch trio", JSON.stringify(gm));
 
+      const treeRes = await client.callTool({ name: "tree", arguments: { root: SAMPLE_DIR } });
+      const tr = treeRes.structuredContent?.result ?? {};
+      const mine = (tr.entries ?? []).filter((e) => e.type === "file" && e.name.includes(`-${process.pid}`));
+      ok(tr.truncated === false && mine.length === 3 && mine.every((e) => !e.path.includes("/")),
+        "tree lists the scratch trio (relative paths, not truncated)", JSON.stringify(tr).slice(0, 200));
+
+      // 4h. mission #6b/6d over the wire: progress notifications + continuation cursors
+      const prog = [];
+      const searchP = await client.callTool(
+        { name: "search-in-files", arguments: { path: SAMPLE_DIR, pattern: "needle", filePattern: `smoke-search-${process.pid}.txt` } },
+        undefined,
+        { onprogress: (p) => prog.push(p) }
+      );
+      ok((searchP.structuredContent?.result?.matches ?? []).length === 10 && prog.length >= 1
+        && prog.every((p) => typeof p.progress === "number" && p.progress >= 1),
+        "6b: search-in-files streams >=1 notifications/progress before the result", `progress=${JSON.stringify(prog)}`);
+
+      let cursor = "start", paged = [], pages = 0, pErr = null;
+      while (cursor && pages < 8) {
+        const pr = await client.callTool({ name: "search-in-files", arguments: { path: SAMPLE_DIR, pattern: "needle", filePattern: `smoke-search-${process.pid}.txt`, maxMatches: 4, cursor } });
+        const res = pr.structuredContent?.result ?? {};
+        if (res.error) { pErr = res.error; break; }
+        paged = paged.concat(res.matches.map((m) => m.text));
+        cursor = res.nextCursor ?? null;
+        if (!cursor && res.truncated) { pErr = "truncated without cursor"; break; }
+        pages += 1;
+      }
+      ok(pErr === null && pages === 3 && paged.length === 10 && new Set(paged).size === 10,
+        "6d: search-in-files cursor pages return the complete match set and terminate cleanly", `pages=${pages} paged=${paged.length} err=${pErr}`);
+
+      const badCur = await client.callTool({ name: "search-in-files", arguments: { path: SAMPLE_DIR, pattern: "needle", cursor: "bogus!!!" } });
+      ok(badCur.isError !== true && badCur.structuredContent?.result?.error === "Invalid cursor",
+        "6d: invalid cursor fails closed as an error field (not isError)", textOf(badCur).slice(0, 120));
+
+      const gDef = await client.callTool({ name: "find-files-by-pattern", arguments: { root: SAMPLE_DIR, pattern: `smoke-*-${process.pid}.txt`, maxResults: 2 } });
+      const gdr = gDef.structuredContent?.result ?? {};
+      ok(gdr.matches?.length === 2 && gdr.truncated === true && !("nextCursor" in gdr),
+        "6d: default find-files-by-pattern output keeps legacy shape (no nextCursor)", JSON.stringify(gdr).slice(0, 160));
+      const g1 = await client.callTool({ name: "find-files-by-pattern", arguments: { root: SAMPLE_DIR, pattern: `smoke-*-${process.pid}.txt`, maxResults: 2, cursor: "start" } });
+      const g1r = g1.structuredContent?.result ?? {};
+      const g2 = g1r.nextCursor
+        ? await client.callTool({ name: "find-files-by-pattern", arguments: { root: SAMPLE_DIR, pattern: `smoke-*-${process.pid}.txt`, maxResults: 2, cursor: g1r.nextCursor } })
+        : { structuredContent: { result: { matches: [] } } };
+      const g2r = g2.structuredContent?.result ?? {};
+      ok(g1r.matches?.length === 2 && !!g1r.nextCursor && g2r.matches?.length === 1 && g2r.truncated === false && !("nextCursor" in g2r),
+        "6d: find-files-by-pattern pages via cursor and terminates clean", JSON.stringify({ g1r, g2r }).slice(0, 240));
+
+      // 6c (needs the scratch file present): tree resource reads a granted root with no tool call
+      const treeRead = await client.readResource({ uri: `mnm://tree/${encodeURIComponent(SAMPLE_DIR)}` });
+      const treeText = treeRead.contents?.[0]?.text ?? "";
+      ok(treeRead.contents?.[0]?.mimeType === "application/json" && treeText.includes(`smoke-append-${process.pid}.txt`),
+        "6c: tree resource reads a granted root (no tool call)", treeText.slice(0, 160));
+
+      let treeDenied = null;
+      try {
+        await client.readResource({ uri: `mnm://tree/${encodeURIComponent(posix(os.tmpdir()))}` });
+      } catch (err) {
+        treeDenied = err.message;
+      }
+      ok(treeDenied !== null && /Denied Access/i.test(treeDenied),
+        "6c: tree resource denies URIs outside the grants", String(treeDenied));
+      const survived = await client.callTool({ name: "check-dir-path-permissions", arguments: { dirPath: SAMPLE_DIR, permissionType: "read" } });
+      ok(survived.structuredContent?.result === true, "6c: server survives a denied resource read");
+
       const gitStatus = await client.callTool({ name: "git-read-only", arguments: { cwd: REPO_ROOT, subcommand: "status", args: ["--porcelain"] } });
       ok(gitStatus.structuredContent?.result?.statusOk === true, "git-read-only status allowed in repo", textOf(gitStatus).slice(0, 150));
       const gitCommit = await client.callTool({ name: "git-read-only", arguments: { cwd: REPO_ROOT, subcommand: "commit", args: ["-m", "nope"] } });
@@ -280,6 +363,30 @@ async function main() {
     } finally {
       cleanScratch();
     }
+
+    // 4i. mission #6c — MCP resources: read-only state browsable without a tool call
+    const { resources } = await client.listResources();
+    const rsrc = (u) => resources.find((r) => r.uri === u);
+    ok(!!rsrc("mnm://allowed-paths") && !!rsrc("mnm://config"),
+      "6c: resources/list exposes allowed-paths + config", JSON.stringify(resources.map((r) => r.uri)));
+    const treeRsrc = resources.filter((r) => r.uri.startsWith("mnm://tree/"));
+    ok(treeRsrc.length === 2,
+      "6c: tree template expands to exactly the read-granted roots", JSON.stringify(treeRsrc.map((r) => r.uri)));
+
+    const apRes = await client.readResource({ uri: "mnm://allowed-paths" });
+    const apText = apRes.contents?.[0]?.text ?? "";
+    const apJson = JSON.parse(apText);
+    ok(apJson.some((g) => posix(g.path).replace(/\/+$/, "") === sampleNoSlash && g.read === true && g.write === true && g.delete === true),
+      "6c: allowed-paths echoes the sample-dir rwd grant", apText.slice(0, 200));
+    ok(!apText.includes(posix(os.tmpdir())),
+      "6c: allowed-paths NEVER shows non-granted paths", apText.slice(0, 200));
+
+    const cfgRes = await client.readResource({ uri: "mnm://config" });
+    const cfg = JSON.parse(cfgRes.contents[0].text);
+    ok(cfg.toolset === "primary" && cfg.transport === "stdio" && cfg.toolsRegistered === 53
+      && cfg.networkAllowedHosts === null && cfg.pathGrantMode === "explicit-grants"
+      && !JSON.stringify(cfg).toLowerCase().includes("token"),
+      "6c: config resource reports toolset/transport/deny-all-network/explicit-grants (secret-free)", JSON.stringify(cfg));
   });
 
   // ---- --toolset all: full catalog + callback registry lifecycle -----------
@@ -288,14 +395,43 @@ async function main() {
     const { tools } = await client.listTools();
     const names = new Set(tools.map((t) => t.name));
     console.log(`[tools/list] ${tools.length} tools registered (--toolset all)`);
-    ok(tools.length === 149, "all: 149 async tools registered", `got ${tools.length}`);
+    ok(tools.length === 165, "all: 165 async tools registered", `got ${tools.length}`);
     ok(names.has("register-callback") && names.has("clear-callback-registry"), "all: registry tools present");
     ok(names.has("to-capitalize") && names.has("mime-types"), "all: dropped-by-primary tools present");
     ok(names.has("spawn-on-child-process"), "all: demoted spawn-on-child-process still opt-in registrable");
     ok(names.has("fetch-url") && names.has("hash-string") && names.has("parse-csv") && names.has("base64-encode"), "all: new secondary tools present");
     ok(names.has("parse-cron") && names.has("dates-between") && names.has("start-of-week") && names.has("end-of-month"), "all: mission #7 secondary date tools present");
     ok(names.has("parse-version") && names.has("coerce-version") && names.has("increment-version"), "all: mission #8 secondary semver tools present");
+    ok(names.has("base64-url-encode") && names.has("base32-decode") && names.has("hex-encode") && names.has("extract-regex-all")
+      && names.has("parse-number") && names.has("to-markdown-table") && names.has("format-table") && names.has("color-convert")
+      && names.has("decode-jwt"), "all: mission #11 secondary tools present");
     ok(!names.has("readdir-sync"), "all: isSync skips still apply");
+
+    // mission #6b: destructive long-op progress over the wire (--toolset all — delete-all-* is secondary)
+    const delDir = posix(path.join(SAMPLE_DIR, `smoke-delprog-${process.pid}`));
+    try {
+      mkdirSync(delDir, { recursive: true });
+      for (let i = 0; i < 4; i += 1) writeFileSync(path.join(delDir, `f${i}.tmp`), "x");
+      const delProg = [];
+      const del = await client.callTool(
+        { name: "delete-all-files-in-dir-path", arguments: { path: delDir, recursive: false } },
+        undefined,
+        { onprogress: (p) => delProg.push(p) }
+      );
+      ok(del.structuredContent?.result?.status === "success" && delProg.length >= 1
+        && delProg.every((p) => typeof p.progress === "number" && p.progress >= 1),
+        "6b: delete-all-files-in-dir-path streams progress while deleting", `status=${del.structuredContent?.result?.status} prog=${JSON.stringify(delProg)}`);
+    } finally {
+      rmSync(delDir, { recursive: true, force: true });
+    }
+
+    const jwtTok = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url")
+      + "." + Buffer.from(JSON.stringify({ sub: "42", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")
+      + ".sIgNaturals";
+    const jwtRes = await client.callTool({ name: "decode-jwt", arguments: { token: jwtTok } });
+    ok(jwtRes.structuredContent?.result?.statusOk === true && jwtRes.structuredContent.result.payload.sub === "42"
+      && jwtRes.structuredContent.result.expired === false && jwtRes.structuredContent.result.unverified === true,
+      "decode-jwt decodes header/payload and flags expiry (no verification)", textOf(jwtRes).slice(0, 200));
 
     // annotations only visible on opt-in tools (fetch-url + callback registry)
     const annAll = (n) => tools.find((t) => t.name === n)?.annotations;

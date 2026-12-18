@@ -6,15 +6,15 @@ what does each one do, and how do I use them?**
 
 ## How tool selection works
 
-The full catalog is 153 descriptors in
+The full catalog is 169 descriptors in
 [`tools/secondary-all-tools.js`](tools/secondary-all-tools.js)
 (moved from the repo root `tools.js` on 2026-12-14; the library's `index.js`
 still re-exports it as `getMcpTools`). From that catalog the server registers:
 
 | `--toolset` value / `MNM_TOOLSET` | Registered | Contents |
 |---|---|---|
-| `primary` (**default**) | **49** | Curated agent set — everything below in [Primary reference](#primary-reference-49-tools-default) |
-| `all` | **149** | Full catalog plus the 8 callback-registry tools, minus the 12 `isSync` variants (always skipped — each has an async counterpart) |
+| `primary` (**default**) | **53** | Curated agent set — everything below in [Primary reference](#primary-reference-53-tools-default) |
+| `all` | **165** | Full catalog plus the 8 callback-registry tools, minus the 12 `isSync` variants (always skipped — each has an async counterpart) |
 | `<path.json>` | exactly what you list | JSON array of `urlName`s or `{ "tools": [...] }`; unknown names fail the boot |
 
 The 12 `isSync` variants (`readdir-sync`, `read-file-sync`, `append-file-sync`, …)
@@ -32,7 +32,7 @@ console.log([...names].sort().join('\n'));
 "
 ```
 
-That prints the catalog's 153 names. Eight more appear only after the callback
+That prints the catalog's 169 names. Eight more appear only after the callback
 registry is initialized at server boot: `register-callback`,
 `get-callback-status`, `remove-callback`, `list-callbacks`,
 `clear-callback-registry`, plus callback-id versions of `moderator`,
@@ -89,9 +89,22 @@ false to keep `tools/list` lean.) A descriptor may override the table by setting
 `DESTRUCTIVE_FS`** or it falls through to `readOnlyHint: true`; the smoke test
 guards the load-bearing names.
 
+### Resources + progress notifications (missions #6b/6c)
+
+The server also exposes **MCP resources** (browsable without a tool call):
+`mnm://allowed-paths` (active grants), `mnm://config` (versions / transport /
+toolset / network posture, secret-free), and `mnm://tree/{path}` — a
+permission-gated tree where `{path}` is `encodeURIComponent(absolute dir)`;
+`resources/list` advertises only read-granted roots and reads re-check the
+grant. Long operations (`search-in-files`, `get-all-files-recursively`, the
+five `delete-all-*`) stream standard `notifications/progress` on the client's
+progress token — first report immediate, then a 200 ms throttle, best-effort.
+
 ---
 
-## Primary reference (49 tools — default)
+---
+
+## Primary reference (53 tools — default)
 
 ### Date & time (8) — deterministic math only; formatting was judged native-LLM work
 | Tool | Arguments | Returns |
@@ -105,7 +118,7 @@ guards the load-bearing names.
 | `add-business-days` | `date?`, `days`, `holidays?`, `timeZone?` | Signed Mon–Fri shift skipping weekends/holidays, keeps time of day |
 | `next-runs` | `expression`, `timeZone?`, `count?` (5), `after?` | Up to 1000 cron fire times — gap labels never fire, fall-back fires once |
 
-### File system (17) — all permission-gated against your grants
+### File system (18) — all permission-gated against your grants
 | Tool | Arguments | Returns / needs |
 |---|---|---|
 | `get-user-allowed-paths` | — | Sandbox introspection: every granted path + its permissions |
@@ -113,8 +126,9 @@ guards the load-bearing names.
 | `read-file` | `path`, `encoding?` | File content — needs **r** |
 | `write-file` | `path`, `content`, `encoding?` | Writes string — needs **w** |
 | `append-file` | `path`, `content`, `encoding?` | Appends string (JSONL-friendly, no read-modify-write) — needs **w** |
-| `search-in-files` | `path`, `pattern` (regex), `filePattern?` (glob), `caseSensitive?`, `contextLines?`, `maxMatches?` (200), `maxPerFile?` (50), `excludedDirs?` | `{ matches: [{ file, line, text, context? }], truncated, filesScanned }`; `file` root-relative, forward slashes; binary files skipped — needs **r** |
-| `find-files-by-pattern` | `root`, `pattern` (glob: `*`, `?`, `**`; no braces), `excludedDirs?`, `maxResults?` (1000) | `{ matches: [root-relative sorted paths], truncated }` — bare pattern matches base names at any depth — needs **r** |
+| `search-in-files` | `path`, `pattern` (regex), `filePattern?` (glob), `caseSensitive?`, `contextLines?`, `maxMatches?` (200), `maxPerFile?` (50), `excludedDirs?`, `cursor?` | `{ matches: [{ file, line, text, context? }], truncated, filesScanned, nextCursor? }`; `file` root-relative, forward slashes; binary files skipped; `cursor:"start"` + follow `nextCursor` to page past the cap (walk-order pages, clean termination; omit for legacy capped output); progress-token calls stream `notifications/progress` — needs **r** |
+| `find-files-by-pattern` | `root`, `pattern` (glob: `*`, `?`, `**`; no braces), `excludedDirs?`, `maxResults?` (1000), `cursor?` | `{ matches: [root-relative paths], truncated, nextCursor? }` — bare pattern matches base names at any depth; sorted without `cursor`, walk-order pages with it (see `search-in-files` for the cursor flow) — needs **r** |
+| `tree` | `root`, `depth?`, `includeFiles?`, `includeSizes?`, `excludedDirs?`, `maxEntries?` (1000) | Nested dirs-first tree, root-relative slash paths, fail-safe caps (`truncated`) — symlinks skipped — needs **r** |
 | `file-exists` | `path` | `true`/`false` — needs **r** |
 | `get-file-object` | `path`, `encoding?` | `{ name, fileType, parentDir, path, includedFiles? }` — needs **r** |
 | `readdir` | `path`, `encoding?` | Directory entries — needs **r** |
@@ -192,14 +206,25 @@ guards the load-bearing names.
 ### Text (1) — deterministic markup stripping
 - `strip-html` — best-effort plain-text extraction from HTML (drops comments/script/style, keeps `<title>`, blocks→newlines, `<li>`→bullets, entity decode). Regex-based, explicitly NOT a parser; the case `fetch-url` returns raw HTML by default.
 
+### Number (1) — Intl rules a model mis-groups
+- `format-number` — locale-aware formatting via `Intl.NumberFormat`: decimal/percent/currency/unit, compact notation, fraction/grouping control → `{ statusOk, formatted, number, locale }`; bad options are `statusOk:false`, never a throw.
+
+### Table (1) — CSV the quoting gets right
+- `to-csv` — objects/arrays → RFC-4180 CSV, `parse-csv`'s exact inverse (quote only when needed, doubled internal quotes; custom delimiter/escape round-trips). `to-markdown-table`/`format-table` are secondary.
+
+### Color (1) — WCAG math not reliably computable
+- `contrast-ratio` — WCAG 2.x contrast ratio + luminances + AA/AAA normal/large pass flags (`#767676` on white = 4.54). `color-convert` is secondary.
+
 *(percentile, linear-regression, moving-average, histogram-bins, bucket-time-series,
 count-by, unique-by, partition, chunk, flatten, pick, omit, rename-keys, plus the
 semver `parse-version`/`coerce-version`/`increment-version`, are the secondary
-stats/data/semver tools — available with `--toolset all`.)*
+stats/data/semver tools; mission #11's secondary set adds the six codec tools,
+`extract-regex-all`, `parse-number`, `to-markdown-table`, `format-table`,
+`color-convert`, and `decode-jwt` — all available with `--toolset all`.)*
 
-## `--toolset all` — the 100 additional tools
+## `--toolset all` — the 112 additional tools
 
-Full argument-level reference for all 149 lives in
+Full argument-level reference for all 165 lives in
 [`docs/mcp.md`](../docs/mcp.md); this is the map of what you *gain* beyond
 primary and what to watch:
 
@@ -210,11 +235,15 @@ primary and what to watch:
 | General | 8 | `enumerate`, `slow-down`, `replace-with-forward-slash`, `get-numeric-value`, `get-validated-string-value` — plus the callback-id `moderator`, `wait-for-condition`, `debounce` (see the callback subsystem row) |
 | Node | 1 | `spawn-on-child-process` — demoted from primary 2026-12-16 (untracked forks, no kill path); opt in only where intended |
 | Objects | 8 | `assign-props`, `sort-objects-by-date`, `is-object-in-array`/`is-object-unique`, dot-notation pair, `shuffle-arr`, `object-compare`, `object-to-string` |
-| String | 9 | `to-url`, `to-capitalize`, `to-capitalize-all`, `to-normal-string`, `get-initials`, `to-camel-case` + `parse-csv` (RFC-4180 state machine, `{ rows, truncated }`), `base64-encode`, `base64-decode` (strict input validation) |
+| String | 16 | `to-url`, `to-capitalize`, `to-capitalize-all`, `to-normal-string`, `get-initials`, `to-camel-case` + `parse-csv` (RFC-4180 state machine, `{ rows, truncated }`), `base64-encode`, `base64-decode` (strict input validation), + mission #11 codecs `base64-url-encode/-decode`, `hex-encode/-decode`, `base32-encode/-decode` (all strict) and `extract-regex-all` (match + captures + named groups; bad pattern → `error` field) |
 | URL | 3 | `url-constructor`, `object-to-dot-notation`, `dot-notation-to-object` |
 | Hash | 1 | `hash-string` (`hash-file` is primary; string hashing needs no permission gate) |
 | Network | 1 | `fetch-url` — ⚠️ **double-gated**: also requires the `networkAllowedHosts` config (`--allowed-hosts`); with no grants it denies every request. Fail-closed host allowlist + SSRF controls; `extractText:true` swaps an HTML body for `strip-html` text: [`docs/network-utils.md`](../docs/network-utils.md) |
 | Semver | 3 | `parse-version`, `coerce-version`, `increment-version` — the library pair-mates of the two primary range tools; contracts in [`docs/semver-utils.md`](../docs/semver-utils.md) |
+| Number | 1 | `parse-number` (the `format-number` inverse: locale separators, sign, scientific; percent/currency text REJECTED): [`docs/number-utils.md`](../docs/number-utils.md) |
+| Table | 2 | `to-markdown-table` (GFM pipes escaped, newlines→`<br>`), `format-table` (monospace-aligned, `maxWidth` clip): [`docs/table-utils.md`](../docs/table-utils.md) |
+| Color | 1 | `color-convert` (hex↔rgb↔hsl, alpha-bearing hex, clamp, never-throw): [`docs/color-utils.md`](../docs/color-utils.md) |
+| JWT | 1 | `decode-jwt` — **decode-only** (header/payload/claims + `unverified:true` flag); NO verification, NO secrets — result explicitly says so: [`docs/jwt-utils.md`](../docs/jwt-utils.md) |
 | **Callback subsystem** | **5** (+3 in General) | `register-callback`, `get-callback-status`, `remove-callback`, `list-callbacks`, `clear-callback-registry`. ⚠️ **`register-callback` accepts arbitrary function code** — genuinely powerful (chunk-process large datasets server-side without piping them through model context), genuinely sharp. Excluded from `primary` by design; opt in only in trusted deployments |
 
 > Removed from the catalog on 2026-12-16: `create-json-file-object` — over MCP

@@ -19,6 +19,10 @@
     "stats-utils.js",
     "data-utils.js",
     "semver-utils.js",
+    "number-utils.js",
+    "table-utils.js",
+    "color-utils.js",
+    "jwt-utils.js",
     "mcp/tools/secondary-all-tools.js",
     "callbacks-registry.js",
     "helpers/",
@@ -39,7 +43,11 @@
     "test-network-utils": "node ./test/network-utils-test.js",
     "test-stats-utils": "node ./test/stats-utils-test.js",
     "test-data-utils": "node ./test/data-utils-test.js",
-    "test-semver-utils": "node ./test/semver-utils-test.js"
+    "test-semver-utils": "node ./test/semver-utils-test.js",
+    "test-number-utils": "node ./test/number-utils-test.js",
+    "test-table-utils": "node ./test/table-utils-test.js",
+    "test-color-utils": "node ./test/color-utils-test.js",
+    "test-jwt-utils": "node ./test/jwt-utils-test.js"
   },
   "keywords": [
     "nodejs",

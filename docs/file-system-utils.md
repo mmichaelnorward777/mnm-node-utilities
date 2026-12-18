@@ -423,13 +423,14 @@ Synchronously retrieves a list of subdirectories in a directory.
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "read" permission.
 
-#### 33. `getAllFilesRecursively(dirPath, excludedFolders)`
+#### 33. `getAllFilesRecursively(dirPath, excludedFolders, onProgress)`
 
 Asynchronously retrieves all files in a directory tree.
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
     *   `excludedFolders` (`Array<string>`): Names of folders to skip.
+    *   `onProgress` (`Function`, optional): see **Progress callback** below — fires once per visited entry.
 *   **Returns:**
     *   `Promise<Array<Object>>`: An array of file objects with `name`, `parentDir`, `fileType`, `path`, and `includedFiles` (if directory).
 *   **Throws:**
@@ -447,13 +448,14 @@ Synchronously retrieves all files in a directory tree.
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "read" permission.
 
-#### 35. `deleteAllFilesInDirPath(dirPath, recursive)`
+#### 35. `deleteAllFilesInDirPath(dirPath, recursive, onProgress)`
 
 Asynchronously deletes all files in a directory, optionally recursing into subdirectories.
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
     *   `recursive` (`boolean`, optional): If `true`, deletes files in subdirectories too. Defaults to `false` (recursion is explicit opt-in).
+    *   `onProgress` (`Function`, optional): see **Progress callback** below — fires once per deleted file.
 *   **Returns:**
     *   `Promise<Object>`:
         *   On success: `{ status: "success", result: true, message: string }`
@@ -461,13 +463,14 @@ Asynchronously deletes all files in a directory, optionally recursing into subdi
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "delete" permission.
 
-#### 36. `deleteAllDirsInDirPath(dirPath, options)`
+#### 36. `deleteAllDirsInDirPath(dirPath, options, onProgress)`
 
 Asynchronously deletes all subdirectories in a directory.
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
     *   `options` (`Object`): Options for deletion.
+    *   `onProgress` (`Function`, optional): see **Progress callback** below — fires once per subdirectory deleted.
 *   **Returns:**
     *   `Promise<Object>`:
         *   On success: `{ status: "success", result: true, message: string }`
@@ -475,12 +478,13 @@ Asynchronously deletes all subdirectories in a directory.
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "delete" permission.
 
-#### 37. `deleteAllInDirPath(dirPath)`
+#### 37. `deleteAllInDirPath(dirPath, onProgress)`
 
 Asynchronously deletes all files and directories inside a directory.
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
+    *   `onProgress` (`Function`, optional): see **Progress callback** below — fires once per deleted entry (files pass then dirs pass).
 *   **Returns:**
     *   `Promise<Object>`:
         *   On success (both file and directory passes succeed): `{ result: true, status: "success", message: string }`
@@ -488,13 +492,14 @@ Asynchronously deletes all files and directories inside a directory.
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "delete" permission.
 
-#### 38. `deleteAllEmptyFilesInDirectory(dirPath, recursive)`
+#### 38. `deleteAllEmptyFilesInDirectory(dirPath, recursive, onProgress)`
 
 Asynchronously deletes all empty files in a directory, optionally recursing.
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
     *   `recursive` (`boolean`, optional): If `true`, deletes empty files in subdirectories. Defaults to `false`.
+    *   `onProgress` (`Function`, optional): see **Progress callback** below — fires once per empty file deleted.
 *   **Returns:**
     *   `Promise<Object>`:
         *   On success: `{ status: "success", result: true, message: string }`
@@ -502,13 +507,14 @@ Asynchronously deletes all empty files in a directory, optionally recursing.
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "delete" permission.
 
-#### 39. `deleteAllEmptyDirsInDirectory(dirPath, recursive)`
+#### 39. `deleteAllEmptyDirsInDirectory(dirPath, recursive, onProgress)`
 
 Asynchronously deletes all empty directories in a directory, optionally recursing.
 
 *   **Arguments:**
     *   `dirPath` (`string`): The root directory.
     *   `recursive` (`boolean`, optional): If `true`, deletes empty directories in subdirectories. Defaults to `false`.
+    *   `onProgress` (`Function`, optional): see **Progress callback** below — fires once per empty directory deleted.
 *   **Returns:**
     *   `Promise<Object>`:
         *   On success: `{ status: "success", result: true, message: string }`
@@ -578,7 +584,7 @@ Asynchronously appends data to a file, creating it when missing (the write API's
 
 Synchronous variant of `appendFile`; same contract. (`isSync` in the MCP catalog — never registered over the wire, where the async counterpart serves it.)
 
-#### 46. `searchInFiles({ path, pattern, filePattern, caseSensitive, contextLines, maxMatches, maxPerFile, excludedDirs, maxFileSizeBytes })`
+#### 46. `searchInFiles({ path, pattern, filePattern, caseSensitive, contextLines, maxMatches, maxPerFile, excludedDirs, maxFileSizeBytes, cursor, onProgress })`
 
 Regex search over a permission-gated directory tree ("r" permission on `path`). Zero-dependency (`RegExp` + `fs`).
 
@@ -588,15 +594,17 @@ Regex search over a permission-gated directory tree ("r" permission on `path`). 
     *   `filePattern` (`string`, optional): glob over **file base names** (subset below) — e.g. `"*.ts"`, `"**/*.test.js"` (the `**/` prefix is allowed but base names never contain `/`, so it is effectively `*.test.js`).
     *   `caseSensitive` (`boolean`, optional): default `false`.
     *   `contextLines` (`number`, optional): include `context` (before + the match + after) on each match. Default `0`.
-    *   `maxMatches` (`number`, optional): total cap, default `200`.
+    *   `maxMatches` (`number`, optional): matches per page / total cap, default `200`.
     *   `maxPerFile` (`number`, optional): per-file cap, default `50`.
     *   `excludedDirs` (`string[]`, optional): directory **names** skipped anywhere in the tree (e.g. `["node_modules", ".git"]`).
     *   `maxFileSizeBytes` (`number`, optional): files larger than this are skipped (default `2,000,000`).
+    *   `cursor` (`string`, optional): continuation cursor (mission #6d) — `"start"` for page 0 or the `nextCursor` from a previous page. **Omitted = legacy behavior bit-for-bit.** When paginating, one probe match is collected past the page so `truncated`/`nextCursor` report only MORE ACTUALLY REMAINING (no boundary false-positive). Pages come back in walk order.
+    *   `onProgress` (`Function`, optional): see **Progress callback** below — fires once per scanned file.
 *   **Returns:**
-    *   `Promise<{ matches: Array<{ file: string, line: number, text: string, context?: string[] }>, truncated: boolean, filesScanned: number, error?: string }>`
-    *   `file` is **relative to the searched root**, forward-slash separated. `truncated` is `true` when `maxMatches`/`maxPerFile` cut results. Binary files (NUL byte in content) are skipped. Invalid regex or a walk failure sets `error` instead of throwing (permission violations still throw `Denied Access Error`).
+    *   `Promise<{ matches: Array<{ file: string, line: number, text: string, context?: string[] }>, truncated: boolean, filesScanned: number, nextCursor?: string, error?: string }>`
+    *   `file` is **relative to the searched root**, forward-slash separated. `truncated` is `true` when a cap cut results (without `cursor` this means `maxMatches`/`maxPerFile`; with `cursor` it means more matches remain after this page). Binary files (NUL byte in content) are skipped. Invalid regex, invalid cursor, or a walk failure sets `error` instead of throwing (permission violations still throw `Denied Access Error`). `nextCursor` appears only when `cursor` was passed and more matches remain; following it to the end terminates with a final page carrying `truncated: false` and no cursor.
 
-#### 47. `findFilesByPattern({ root, pattern, excludedDirs, maxResults })`
+#### 47. `findFilesByPattern({ root, pattern, excludedDirs, maxResults, cursor })`
 
 Glob file discovery ("r" permission on `root`).
 
@@ -604,10 +612,20 @@ Glob file discovery ("r" permission on `root`).
     *   `root` (`string`): directory to walk.
     *   `pattern` (`string`): glob. Without `/` it matches **base names at any depth** (`"*.js"` finds `src/a.js`); with `/` it matches the root-relative path (`"src/**/*.ts"`).
     *   `excludedDirs` (`string[]`, optional): directory names to skip anywhere.
-    *   `maxResults` (`number`, optional): cap, default `1000`.
+    *   `maxResults` (`number`, optional): results per page / cap, default `1000`.
+    *   `cursor` (`string`, optional): continuation cursor (mission #6d) — `"start"` for page 0 or a previous `nextCursor`. **Omitted = legacy behavior bit-for-bit** (sorted, capped, no `nextCursor`). Paginated pages come back in **walk order** (a partial page cannot be globally sorted without the full set); invalid cursor → `error` field.
 *   **Returns:**
-    *   `Promise<{ matches: string[], truncated: boolean, error?: string }>` — root-relative, forward-slash separated, **sorted** (deterministic).
+    *   `Promise<{ matches: string[], truncated: boolean, nextCursor?: string, error?: string }>` — root-relative, forward-slash separated; **sorted** when not paginating, **walk order** when paginating (both deterministic for an unchanged tree).
 *   **Glob subset (shared with `searchInFiles` `filePattern`):** `*` matches within one path segment, `?` a single non-separator character, `**` across segments (`**/` also matches the root itself). Braces, character classes, and extended globs are **not** supported — every other character is literal. The matcher is hand-rolled and identical on every Node version (deliberately not `fs.globSync`, whose feature set changes across versions) so results are deterministic from Node 18 upward.
+
+#### Progress callback (`onProgress`) — shared
+
+Six long-running operations accept an optional trailing `onProgress` callback (mission #6b): `getAllFilesRecursively`, `searchInFiles` (option), `deleteAllFilesInDirPath`, `deleteAllDirsInDirPath`, `deleteAllInDirPath`, `deleteAllEmptyFilesInDirectory`, `deleteAllEmptyDirsInDirectory`.
+
+*   Invoked once per processed unit: `onProgress({ unit: "file" | "dir", phase: "scan" | "delete", path })`.
+*   It **may fire many times** (once per file on a big tree) — the callback must be cheap; throttling is the consumer's job. Over the MCP wire the server's reporter throttles and converts these into standard `notifications/progress` frames (see `mcp/README.md`).
+*   Exceptions thrown by the callback are swallowed — progress is best-effort and can never break the underlying operation.
+*   Return values are ignored. The sync twins (`getAllFilesRecursivelySync`) do not take a callback (progress needs an async delivery channel).
 
 #### Glob subset (shared)
 
@@ -626,3 +644,16 @@ Both `searchInFiles` and `findFilesByPattern` use the same depth-first walker (`
 
 *   **Symlinks and junctions are not followed.** A link entry is neither a walked directory nor a reported file, so results never traverse out of the granted root through a link (defense-in-depth on top of the root's `r` permission), and link loops cannot hang or blow up a search. Consequence: files reachable *only* through a symlink/junction are not found. Verified 2026-12-17 with a junction loop (`loop →` its own root) returning normal results in ~1 ms.
 *   Early-exit is fail-safe: hitting `maxMatches`/`maxResults` aborts the walk immediately (`truncated: true`) rather than scanning the whole tree and trimming afterward.
+
+#### `tree({ root, depth = Infinity, includeFiles = true, includeSizes = false, excludedDirs = [], maxEntries = 1000 })`
+
+Permission-gated (`r` on `root`) structural overview in one call — what `readdir` is for a directory, for a whole subtree. Returns `{ root (resolved, forward slashes), entries, entryCount, truncated, error? }`.
+
+*   `entries` is a **nested** array: every node is `{ name, path, type: "dir"|"file" }` with `children` on directories; `path` is **relative to `root`, forward slashes** (same convention as `findFilesByPattern`).
+*   Sorting is deterministic: directories first, then name, case-insensitive (Windows-friendly).
+*   `depth` caps recursion — a directory at the cap is marked `truncated: true` and carries no `children` (`depth: 1` lists only the top level).
+*   `excludedDirs` skips directories by name anywhere in the tree; `includeFiles: false` returns directories only.
+*   `maxEntries` (default 1000) caps total nodes: the walk aborts immediately and `truncated: true` (fail-safe, same philosophy as `maxResults`).
+*   `includeSizes: true` adds `size` (bytes) to file entries; a file that vanishes mid-walk gets `size: null`.
+*   Symlinks/junctions are skipped exactly like the shared walker above (no link-escape, no loops). A directory that cannot be read mid-flight stops that branch and reports `error` on the result instead of failing the call.
+*   Outside the granted paths: `Denied Access Error` (thrown — like every gated fs call).

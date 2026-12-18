@@ -832,13 +832,14 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         }
     }
 
-    async function getAllFilesRecursively(dirPath, excludedFolders = []) {
+    async function getAllFilesRecursively(dirPath, excludedFolders = [], onProgress) {
 
         if(!checkDirPathPermissions(dirPath, "read")) {
             getDeniedError();
             return;
         }
 
+        const report = progressReporter(onProgress);
         let allFiles = [],
             { data } = await readdir(dirPath);
 
@@ -847,8 +848,9 @@ export default function getFileSystemUtils({userAllowedPaths})    {
             allFiles.push(getFileObject(filePath));
         }
         for (let file of allFiles) {
+            report({ unit: isDirectory(file.path) ? "dir" : "file", phase: "scan", path: file.path });
             if (isDirectory(file.path) && !excludedFolders.includes(file.name)) {
-                let files = await getAllFilesRecursively(file.path, excludedFolders);
+                let files = await getAllFilesRecursively(file.path, excludedFolders, onProgress);
                 file.includedFiles.push(...files);
             }
         }
@@ -880,13 +882,14 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         return allFiles;
     }
 
-    async function deleteAllFilesInDirPath(dirPath, recursive = false) {
+    async function deleteAllFilesInDirPath(dirPath, recursive = false, onProgress) {
 
         if(!checkDirPathPermissions(dirPath, "delete")) {
             getDeniedError();
             return;
         }
 
+        const report = progressReporter(onProgress);
         let readDirResultObject = await readdir(dirPath),
             { data, result } = readDirResultObject,
             results = [],
@@ -899,12 +902,13 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                 let subPath = path.join(dirPath, item);
                 if (isFile(subPath)) {
                     let { result, reason } = await deleteFile(subPath);
+                    report({ unit: "file", phase: "delete", path: subPath });
                     results.push(result);
                     if (!result) {
                         errorMessages.push(`The file was not deleted : ${reason}.`);
                     }
                 } else if (isDirectory(subPath) && recursive) {
-                    let resultObject = await deleteAllFilesInDirPath(subPath, recursive);
+                    let resultObject = await deleteAllFilesInDirPath(subPath, recursive, onProgress);
                     if (!resultObject.result) {
                         // surface nested failures so the overall result is not a false success
                         results.push(false);
@@ -934,13 +938,14 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         }
     }
 
-    async function deleteAllDirsInDirPath(dirPath, options = { recursive: true }) {
+    async function deleteAllDirsInDirPath(dirPath, options = { recursive: true }, onProgress) {
 
         if(!checkDirPathPermissions(dirPath, "delete")) {
             getDeniedError();
             return;
         }
 
+        const report = progressReporter(onProgress);
         let readDirResultObject = await readdir(dirPath),
             { data, result } = readDirResultObject,
             results = [],
@@ -953,6 +958,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                 let subPath = path.join(dirPath, item);
                 if (isDirectory(subPath)) {
                     let { result, reason } = await deleteDir(subPath, options);
+                    report({ unit: "dir", phase: "delete", path: subPath });
                     results.push(result);
                     if (!result) {
                         errorMessages.push(`The subdirectory path : ${subPath} was not deleted : ${reason}`);
@@ -979,15 +985,15 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         }
     }
 
-    async function deleteAllInDirPath(dirPath) {
+    async function deleteAllInDirPath(dirPath, onProgress) {
 
         if(!checkDirPathPermissions(dirPath, "delete")) {
             getDeniedError();
             return;
         }
 
-        let resultsObject = await deleteAllFilesInDirPath(dirPath, true),
-            resultsObject2 = await deleteAllDirsInDirPath(dirPath, { recursive: true }),
+        let resultsObject = await deleteAllFilesInDirPath(dirPath, true, onProgress),
+            resultsObject2 = await deleteAllDirsInDirPath(dirPath, { recursive: true }, onProgress),
             errorMessages = [...(resultsObject.errorMessages || []), ...(resultsObject2.errorMessages || [])],
             finalResult = resultsObject.result && resultsObject2.result ? {
                 result: true,
@@ -1002,13 +1008,14 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         return finalResult;
     }
 
-    async function deleteAllEmptyFilesInDirectory(dirPath, recursive = false) {
+    async function deleteAllEmptyFilesInDirectory(dirPath, recursive = false, onProgress) {
 
         if(!checkDirPathPermissions(dirPath, "delete")) {
             getDeniedError();
             return;
         }
 
+        const report = progressReporter(onProgress);
         let resultObject = await readdir(dirPath),
             { data, result } = resultObject,
             results = [],
@@ -1025,12 +1032,13 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                     fileIsEmpty = await isFileEmpty(filePath);
                 if (isFile(filePath) && fileIsEmpty) {
                     let { result, reason } = await deleteFile(filePath);
+                    report({ unit: "file", phase: "delete", path: filePath });
                     results.push(result);
                     if (!result) {
                         errorMessages.push(`The file was not deleted : ${reason}.`);
                     }
                 } else if (isDirectory(filePath) && recursive) {
-                    let resultsObject = await deleteAllEmptyFilesInDirectory(filePath, recursive);
+                    let resultsObject = await deleteAllEmptyFilesInDirectory(filePath, recursive, onProgress);
                     if (!resultsObject.result) {
                         // surface nested failures so the overall result is not a false success
                         results.push(false);
@@ -1061,13 +1069,14 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         }
     }
 
-    async function deleteAllEmptyDirsInDirectory(dirPath, recursive = false) {
+    async function deleteAllEmptyDirsInDirectory(dirPath, recursive = false, onProgress) {
 
         if(!checkDirPathPermissions(dirPath, "delete")) {
             getDeniedError();
             return;
         }
 
+        const report = progressReporter(onProgress);
         let resultObject = await readdir(dirPath),
             { result, data } = resultObject,
             results = [],
@@ -1084,6 +1093,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                 if (isDirectory(filePath)) {
                     if (isEmpty) {
                         let { result, reason, message } = await deleteDir(filePath, { recursive : true });
+                        report({ unit: "dir", phase: "delete", path: filePath });
                         results.push(result);
 
                         if (!result) {
@@ -1091,7 +1101,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                         }
                     } else {
                         if (recursive) {
-                            let resultsObject = await deleteAllEmptyDirsInDirectory(filePath, recursive);
+                            let resultsObject = await deleteAllEmptyDirsInDirectory(filePath, recursive, onProgress);
                             if (!resultsObject.result) {
                                 // surface nested failures so the overall result is not a false success
                                 results.push(false);
@@ -1101,6 +1111,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                             }
                             if (await isDirectoryEmpty(filePath)) {
                                 await deleteDir(filePath, { recursive });
+                                report({ unit: "dir", phase: "delete", path: filePath });
                             }
                         }
                     }
@@ -1265,6 +1276,38 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         return new RegExp(`${out}$`, process.platform === "win32" ? "i" : "");
     }
 
+    /**
+     * Optional progress callback (mission #6b). Wrap once so a faulty consumer
+     * callback can never break the underlying operation. Contract: invoked once
+     * per processed unit — { unit: "file"|"dir", phase: "scan"|"check"|"delete",
+     * path } — MAY fire many times; the consumer throttles; return value ignored.
+     */
+    const progressReporter = (onProgress) =>
+        typeof onProgress === "function"
+            ? (info) => { try { onProgress(info); } catch { /* progress is best-effort */ } }
+            : () => {};
+
+    // Opaque continuation cursors (mission #6d): base64url JSON, validated on
+    // decode — never trusted. `null` signals "invalid cursor" (fail-closed).
+    function encodeResultCursor(state) {
+        return Buffer.from(JSON.stringify(state), "utf8").toString("base64url");
+    }
+
+    function decodeResultCursor(cursor) {
+        try {
+            const parsed = JSON.parse(Buffer.from(String(cursor), "base64url").toString("utf8"));
+            if (
+                parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
+                Number.isSafeInteger(parsed.skip) && parsed.skip >= 0
+            ) {
+                return parsed;
+            }
+            return null;
+        } catch {
+            return null;
+        }
+    }
+
     // Depth-first walk collecting FILE paths (forward-slash strings) under root.
     async function walkFiles(rootPath, excludedDirs, onFile) {
         const entries = await fs.promises.readdir(rootPath, { withFileTypes: true });
@@ -1301,6 +1344,8 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         maxPerFile = 50,
         excludedDirs = [],
         maxFileSizeBytes = DEFAULT_MAX_SEARCH_FILE_BYTES,
+        cursor = null,
+        onProgress = null,
     } = {}) {
 
         if (!checkDirPathPermissions(rootPath, "read")) {
@@ -1314,10 +1359,32 @@ export default function getFileSystemUtils({userAllowedPaths})    {
             return { matches: [], truncated: false, filesScanned: 0, error: `Invalid regular expression: ${err.message}` };
         }
 
+        // Continuation cursor (mission #6d, opt-in): "start" for the first page
+        // or the nextCursor from a previous page. Omitted => legacy behavior
+        // bit-for-bit (walk-order matches, legacy truncated semantics, no
+        // nextCursor field). When paginating, ONE probe match is collected past
+        // the page so truncated/nextCursor report only MORE ACTUALLY REMAINING.
+        const paginating = cursor !== null && cursor !== undefined;
+        let skip = 0;
+        if (paginating) {
+            if (cursor === "start") {
+                skip = 0;
+            } else {
+                const decoded = decodeResultCursor(cursor);
+                if (!decoded) {
+                    return { matches: [], truncated: false, filesScanned: 0, error: "Invalid cursor" };
+                }
+                skip = decoded.skip;
+            }
+        }
+        const collectLimit = paginating ? skip + maxMatches + 1 : maxMatches;
+
         const matches = [];
         const fileRegex = filePattern ? globToRegExp(filePattern) : null;
+        const report = progressReporter(onProgress);
         let filesScanned = 0;
-        let truncated = false;
+        let perFileTruncated = false;
+        let stoppedEarly = false; // the global collect cap cut the walk
         let walkError = null;
 
         try {
@@ -1334,6 +1401,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                     return false; // unreadable mid-flight: skip rather than fail the search
                 }
                 filesScanned += 1;
+                report({ unit: "file", phase: "scan", path: filePath });
                 if (content.includes("\u0000")) return false; // binary
 
                 const lines = content.split(/\r?\n/);
@@ -1341,7 +1409,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                 for (let i = 0; i < lines.length; i += 1) {
                     if (!regex.test(lines[i])) continue;
                     if (perFile >= maxPerFile) {
-                        truncated = true;
+                        perFileTruncated = true;
                         break; // this file's cap; keep scanning other files
                     }
                     perFile += 1;
@@ -1354,8 +1422,8 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                         match.context = lines.slice(Math.max(0, i - contextLines), i + 1 + contextLines);
                     }
                     matches.push(match);
-                    if (matches.length >= maxMatches) {
-                        truncated = true;
+                    if (matches.length >= collectLimit) {
+                        stoppedEarly = true;
                         return true; // stop the whole walk
                     }
                 }
@@ -1365,7 +1433,13 @@ export default function getFileSystemUtils({userAllowedPaths})    {
             walkError = err.message;
         }
 
-        const result = { matches, truncated, filesScanned };
+        const moreRemaining = matches.length > skip + maxMatches;
+        const page = matches.slice(skip, skip + maxMatches);
+        const truncated = paginating ? perFileTruncated || moreRemaining : stoppedEarly || perFileTruncated;
+        const result = { matches: page, truncated, filesScanned };
+        if (paginating && moreRemaining) {
+            result.nextCursor = encodeResultCursor({ skip: skip + page.length });
+        }
         if (walkError) result.error = walkError;
         return result;
     }
@@ -1373,8 +1447,12 @@ export default function getFileSystemUtils({userAllowedPaths})    {
     /**
      * Glob discovery ("r" permission on `root`): returns matching file paths
      * RELATIVE to root, forward-slash separated, sorted for determinism.
+     * `cursor` (opt-in, mission #6d): "start" or a nextCursor — pages come back
+     * in WALK order (not sorted; a partial page cannot be globally sorted
+     * without the full result set) and carry `nextCursor` when more remain.
+     * Without a cursor the behavior is bit-for-bit the legacy contract.
      */
-    async function findFilesByPattern({ root, pattern, excludedDirs = [], maxResults = 1000 } = {}) {
+    async function findFilesByPattern({ root, pattern, excludedDirs = [], maxResults = 1000, cursor = null } = {}) {
 
         if (!checkDirPathPermissions(root, "read")) {
             getDeniedError();
@@ -1389,9 +1467,24 @@ export default function getFileSystemUtils({userAllowedPaths})    {
             return { matches: [], truncated: false, error: `Invalid glob pattern: ${err.message}` };
         }
 
+        const paginating = cursor !== null && cursor !== undefined;
+        let skip = 0;
+        if (paginating) {
+            if (cursor === "start") {
+                skip = 0;
+            } else {
+                const decoded = decodeResultCursor(cursor);
+                if (!decoded) {
+                    return { matches: [], truncated: false, error: "Invalid cursor" };
+                }
+                skip = decoded.skip;
+            }
+        }
+        const collectLimit = paginating ? skip + maxResults + 1 : maxResults;
+
         const resolvedRoot = path.resolve(root).replace(/\\/g, "/");
         const matches = [];
-        let truncated = false;
+        let stoppedEarly = false;
         let walkError = null;
 
         try {
@@ -1399,8 +1492,8 @@ export default function getFileSystemUtils({userAllowedPaths})    {
                 const relative = path.relative(resolvedRoot, filePath).replace(/\\/g, "/");
                 if (regex.test(relative)) {
                     matches.push(relative);
-                    if (matches.length >= maxResults) {
-                        truncated = true;
+                    if (matches.length >= collectLimit) {
+                        stoppedEarly = true;
                         return true;
                     }
                 }
@@ -1410,8 +1503,89 @@ export default function getFileSystemUtils({userAllowedPaths})    {
             walkError = err.message;
         }
 
-        matches.sort();
-        const result = { matches, truncated };
+        const moreRemaining = matches.length > skip + maxResults;
+        if (!paginating) {
+            matches.sort(); // legacy: sorted page (default output unchanged)
+        }
+        const page = matches.slice(skip, skip + maxResults);
+        const result = { matches: page, truncated: paginating ? moreRemaining : stoppedEarly };
+        if (paginating && moreRemaining) {
+            result.nextCursor = encodeResultCursor({ skip: skip + page.length });
+        }
+        if (walkError) result.error = walkError;
+        return result;
+    }
+
+    /**
+     * Permission-gated directory tree ("r" on `root`), nested, for a cheap
+     * structural overview before targeted reads. Entries are sorted
+     * directories-first then name (case-insensitive, Windows-friendly), with
+     * `path` RELATIVE to root using forward slashes (same convention as
+     * findFilesByPattern). Symlinks/junctions match neither isDirectory() nor
+     * isFile() and are skipped — no link-escape, same semantics as walkFiles.
+     * `depth` limits recursion (dirs at the cap carry `truncated:true`);
+     * `maxEntries` caps total entries (walk aborts, `truncated:true`);
+     * `includeSizes` adds byte sizes to file entries.
+     */
+    async function tree({ root, depth = Infinity, includeFiles = true, includeSizes = false, excludedDirs = [], maxEntries = 1000 } = {}) {
+
+        if (!checkDirPathPermissions(root, "read")) {
+            getDeniedError();
+        }
+
+        const resolvedRoot = path.resolve(root).replace(/\\/g, "/");
+        let entryCount = 0;
+        let truncated = false;
+        let walkError = null;
+
+        const walk = async (dirAbs, dirDepth) => {
+            let dirEntries;
+            try {
+                dirEntries = await fs.promises.readdir(dirAbs, { withFileTypes: true });
+            } catch (err) {
+                walkError = err.message; // unreadable dir mid-flight: stop descending, keep what we have
+                return [];
+            }
+            const visible = dirEntries.filter((e) => (e.isDirectory() && !excludedDirs.includes(e.name)) || (e.isFile() && includeFiles));
+            visible.sort((a, b) => {
+                if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
+                return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+            });
+            const children = [];
+            for (const entry of visible) {
+                if (truncated) break;
+                entryCount += 1;
+                if (entryCount > maxEntries) {
+                    truncated = true;
+                    entryCount -= 1;
+                    break;
+                }
+                const relPath = path.relative(resolvedRoot, `${dirAbs}/${entry.name}`).replace(/\\/g, "/");
+                const node = { name: entry.name, path: relPath };
+                if (entry.isDirectory()) {
+                    node.type = "dir";
+                    if (dirDepth + 1 >= depth) {
+                        node.truncated = true;
+                    } else {
+                        node.children = await walk(`${dirAbs}/${entry.name}`, dirDepth + 1);
+                    }
+                } else {
+                    node.type = "file";
+                    if (includeSizes) {
+                        try {
+                            node.size = (await fs.promises.stat(`${dirAbs}/${entry.name}`)).size;
+                        } catch {
+                            node.size = null; // vanished mid-walk
+                        }
+                    }
+                }
+                children.push(node);
+            }
+            return children;
+        };
+
+        const entries = await walk(resolvedRoot, 0);
+        const result = { root: resolvedRoot, entries, entryCount, truncated };
         if (walkError) result.error = walkError;
         return result;
     }
@@ -1465,6 +1639,7 @@ export default function getFileSystemUtils({userAllowedPaths})    {
         getFileExtensionsByMimeType,
         getSpecifiedExt,
         createDirPath,
+        tree,
     }
 
 }

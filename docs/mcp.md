@@ -4,17 +4,17 @@ This module provides a set of tools for use with the Model Context Protocol (MCP
 
 ## Overview
 
-The MCP Tools module exposes **155 unique utility functions** organized into categories (2026-12-16: hash, gated network fetch, read-only git, and fs search/glob/append added; `create-json-file-object` dropped — non-serializable over MCP. 2026-12-17: **stats-utils** (statistics/percentile/linear-regression/moving-average/shannon-entropy/histogram-bins/bucket-time-series) and **data-utils** (group-by/count-by/aggregate/join/unique-by/partition/chunk/flatten/pick/omit/rename-keys/compact) added — full argument-level detail in [`docs/stats-utils.md`](stats-utils.md) and [`docs/data-utils.md`](data-utils.md). 2026-12-18: **date arithmetic & cron** added — add-subtract-date/dates-between/add-business-days/start-of-week/end-of-week/start-of-month/end-of-month/parse-cron/next-runs, detail in [`docs/date-utils.md`](date-utils.md). 2026-12-18: **semver-utils** added — parse-version/compare-versions/satisfies-range/coerce-version/increment-version, detail in [`docs/semver-utils.md`](semver-utils.md). 2026-12-18: **strip-html** added (best-effort HTML→text, regex not a parser) and `fetch-url` gained `extractText` — detail in [`docs/string-utils.md`](string-utils.md)):
+The MCP Tools module exposes **171 unique utility functions** organized into categories (2026-12-16: hash, gated network fetch, read-only git, and fs search/glob/append added; `create-json-file-object` dropped — non-serializable over MCP. 2026-12-17: **stats-utils** (statistics/percentile/linear-regression/moving-average/shannon-entropy/histogram-bins/bucket-time-series) and **data-utils** (group-by/count-by/aggregate/join/unique-by/partition/chunk/flatten/pick/omit/rename-keys/compact) added — full argument-level detail in [`docs/stats-utils.md`](stats-utils.md) and [`docs/data-utils.md`](data-utils.md). 2026-12-18: **date arithmetic & cron** added — add-subtract-date/dates-between/add-business-days/start-of-week/end-of-week/start-of-month/end-of-month/parse-cron/next-runs, detail in [`docs/date-utils.md`](date-utils.md). 2026-12-18: **semver-utils** added — parse-version/compare-versions/satisfies-range/coerce-version/increment-version, detail in [`docs/semver-utils.md`](semver-utils.md). 2026-12-18: **strip-html** added (best-effort HTML→text, regex not a parser) and `fetch-url` gained `extractText` — detail in [`docs/string-utils.md`](string-utils.md). 2026-12-18 **mission #11** added the codec family `base64-url-encode/-decode`, `hex-encode/-decode`, `base32-encode/-decode` and `extract-regex-all` (String), **number-utils** (`format-number`/`parse-number`, Intl), **table-utils** (`to-csv`/`to-markdown-table`/`format-table`, the parse-csv inverse), **color-utils** (`color-convert`/`contrast-ratio`, WCAG), **jwt-utils** (`decode-jwt`, decode-only) and fs `tree` — detail in the per-module docs below):
 
 | Category | Count | Description |
 |----------|-------|-------------|
 | Date Utils | 36 | Date/time formatting, parsing, timezone conversion, date ranges, TZ/DST-safe arithmetic, and cron |
-| File System Utils | 47 | File/directory operations with permission-based access control, incl. `append-file`, regex `search-in-files`, and glob `find-files-by-pattern` |
+| File System Utils | 48 | File/directory operations with permission-based access control, incl. `append-file`, regex `search-in-files`, glob `find-files-by-pattern`, and gated `tree` |
 | General Utils | 10 | Common programming utilities (UUID generation — crypto-random `rfc4122` by default —, array processing, debouncing, etc.) |
 | JSON Utils | 1 | `parse-validated-json` (the `createJsonFileObject` factory stays library-only — methods don't cross the MCP wire) |
 | Node Utils | 3 | Node.js process management and secure command execution |
 | Objects/Array Utils | 12 | Object manipulation, sorting, comparison, and filtering |
-| String Utils | 10 | String formatting, case conversion, CSV parsing, base64, and `strip-html` (best-effort HTML→text) |
+| String Utils | 17 | String formatting, case conversion, CSV parse/build, base64/base64url/hex/base32 codecs, `strip-html`, `extract-regex-all` |
 | URL Utils | 8 | URL parsing, construction, and query string manipulation |
 | Hash Utils | 2 | `hash-string` / `hash-file` (allowlisted algorithms, streaming) |
 | Network Utils | 1 | `fetch-url` — fail-closed host allowlist + SSRF controls (opt-in only) |
@@ -22,6 +22,10 @@ The MCP Tools module exposes **155 unique utility functions** organized into cat
 | Stats Utils | 7 | Zero-dep descriptive statistics + `shannon-entropy` (see [`docs/stats-utils.md`](stats-utils.md)) |
 | Data Utils | 12 | Bulk shaping: group-by/aggregate/join/compact et al. (see [`docs/data-utils.md`](data-utils.md)) |
 | Semver Utils | 5 | Parse/compare/satisfies/coerce/increment — semver.org grammar + node-semver ranges (see [`docs/semver-utils.md`](semver-utils.md)) |
+| Number Utils | 2 | `format-number` / `parse-number` — Intl locale formatting/parsing (see [`docs/number-utils.md`](number-utils.md)) |
+| Table Utils | 3 | `to-csv` / `to-markdown-table` / `format-table` — parse-csv inverse writers (see [`docs/table-utils.md`](table-utils.md)) |
+| Color Utils | 2 | `color-convert` (hex↔rgb↔hsl) + `contrast-ratio` (WCAG) (see [`docs/color-utils.md`](color-utils.md)) |
+| JWT Utils | 1 | `decode-jwt` — decode-only inspection, no verification (see [`docs/jwt-utils.md`](jwt-utils.md)) |
 
 ## Using MCP Tools
 
@@ -77,6 +81,16 @@ can auto-allow read-only tools and prompt on mutating/code-executing ones; the
 classification is centralized in
 [`mcp/tools/tool-annotations.js`](../mcp/tools/tool-annotations.js) and a
 descriptor may override it via `metadata.annotations`.
+
+The standalone server also exposes **MCP resources** — `mnm://allowed-paths`,
+`mnm://config` (secret-free posture), and the permission-gated
+`mnm://tree/{path}` template (URI = `encodeURIComponent(dir)`; listing shows
+only read-granted roots, every read re-checks the grant) — and streams standard
+`notifications/progress` on calls that carry a progress token while
+`search-in-files`, `get-all-files-recursively`, and the `delete-all-*` tools
+walk/delete. `search-in-files` and `find-files-by-pattern` support an optional
+`cursor` continuation for paging past the caps. Detail:
+[`mcp/README.md`](../mcp/README.md).
 
 The full descriptor catalog lives at
 [`mcp/tools/secondary-all-tools.js`](../mcp/tools/secondary-all-tools.js)
@@ -893,7 +907,8 @@ Regex search over a permission-gated tree (`r` permission). Binary/oversized fil
   - `maxPerFile` (`number`, optional): per-file cap (default `50`)
   - `excludedDirs` (`string[]`, optional): directory names to skip anywhere
   - `maxFileSizeBytes` (`number`, optional): size skip threshold (default `2000000`)
-- **Returns:** `Object` - `{ matches: [{ file, line, text, context? }], truncated, filesScanned, error? }`
+  - `cursor` (`string`, optional): continuation cursor — `"start"` for page 0 or a previous `nextCursor`; omit for the legacy capped output. Progress-token calls also stream `notifications/progress`
+- **Returns:** `Object` - `{ matches: [{ file, line, text, context? }], truncated, filesScanned, nextCursor?, error? }`
 
 ### 47. `findFilesByPattern`
 
@@ -905,7 +920,8 @@ Glob discovery over a permission-gated tree (documented subset: `*`, `?`, `**`; 
   - `pattern` (`string`): Glob (base-name at any depth without `/`, relative-path match with `/`)
   - `excludedDirs` (`string[]`, optional): directory names to skip
   - `maxResults` (`number`, optional): cap (default `1000`)
-- **Returns:** `Object` - `{ matches: string[], truncated, error? }`
+  - `cursor` (`string`, optional): continuation cursor (same flow as `search-in-files`; paginated pages come back in walk order)
+- **Returns:** `Object` - `{ matches: string[], truncated, nextCursor?, error? }`
 
 ---
 

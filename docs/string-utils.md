@@ -135,3 +135,34 @@ Documented regex limitations (best-effort by design): a `>` inside an attribute 
     *   `string`: The extracted plain text (whitespace normalized).
 *   **Throws:**
     *   None.
+
+#### 11. `base64UrlEncode(str, encoding = "utf8")`
+
+RFC 4648 §5 base64url (URL/filename-safe alphabet `-_`, **no padding** — the JWT convention). Input read as UTF-8 (or any Buffer encoding name).
+
+*   **Arguments:** `str` (`string`); `encoding` (`string`, optional).
+*   **Returns:** `string` — base64url text.
+
+#### 12. `base64UrlDecode(str)`
+
+Strict base64url decode ? UTF-8. Optional trailing padding accepted; the alphabet is enforced — standard-base64 `+`/`/` and impossible (4n+1) unpadded lengths are rejected rather than silently mangled.
+
+*   **Arguments:** `str` (`string`).
+*   **Returns:** `string`.
+*   **Throws:** `Error` (`Invalid base64url input`) on invalid input.
+
+#### 13. `hexEncode(str)` / 14. `hexDecode(str)`
+
+Base16: UTF-8 ? lowercase hex; hex ? UTF-8. Decode is strict — odd length or non-hex characters throw `Error` (`Invalid hex input`).
+
+#### 15. `base32Encode(str, { padding = true }?)`
+
+RFC 4648 §6 base32 (`A-Z 2-7`). Padding `=` to the next multiple of 8 on by default; `{ padding: false }` for the unpadded variant. Known vectors (tested): `f` ? `MY======`, `foo` ? `MZXW6===`, `foobar` ? `MZXW6YTBOI======`.
+
+#### 16. `base32Decode(str)`
+
+Strict base32 decode: case-insensitive, optional padding; rejects non-alphabet characters (`0/1/8/9`) and the impossible group sizes 1/3/6 with `Error` (`Invalid base32 input`). Non-zero trailing padding bits are tolerated.
+
+#### 17. `extractRegexAll(str, pattern, flags = "g")`
+
+Every regex match with position and captures — `matchAll` surfaced as data. The `g` flag is forced (`"i"` becomes `"gi"`). Returns `{ matches: [{ match, index, captures?, groups? }], count }`; named groups appear as `groups`, numbered captures as `captures`. An invalid pattern returns `{ matches: [], count: 0, error }` — never a throw (same contract as `searchInFiles`).

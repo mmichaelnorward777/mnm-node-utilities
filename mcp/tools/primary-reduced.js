@@ -2,8 +2,8 @@
  * PRIMARY REDUCED TOOLSET — the curated default for the MCP server.
  *
  * Selected 2026-12-14 (see current-agenda.md session log), extended 2026-12-16/18,
- * from the full catalog in `secondary-all-tools.js` (153 descriptors + 8 added
- * by the callback registry = 161 total; 149 registrable when unrestricted).
+ * from the full catalog in `secondary-all-tools.js` (169 descriptors + 8 added
+ * by the callback registry = 177 total; 165 registrable when unrestricted).
  *
  * Selection principle: a tool earns a slot ONLY if it
  *   1. does something an agent gets WRONG unaided (deterministic date/TZ/URL
@@ -32,7 +32,7 @@ export const PRIMARY_TOOL_NAMES = [
   "add-business-days",              // weekend/holiday stepping — miscounted unaided
   "next-runs",                      // cron next-fire across DST — the canonical LLM-wrong case
 
-  // --- File system: the permission-gated sandbox core (17)
+  // --- File system: the permission-gated sandbox core (18)
   "get-user-allowed-paths",       // see my own sandbox
   "check-dir-path-permissions",   // pre-flight before acting
   "read-file",
@@ -40,6 +40,7 @@ export const PRIMARY_TOOL_NAMES = [
   "append-file",                  // JSONL logs without read-modify-write
   "search-in-files",              // THE gap: content search through the server
   "find-files-by-pattern",        // glob discovery (pairs with search)
+  "tree",                         // structural overview in one gated call (mission #11)
   "file-exists",
   "get-file-object",              // type/parent/size in one call
   "readdir",
@@ -98,7 +99,13 @@ export const PRIMARY_TOOL_NAMES = [
   "satisfies-range",              // ^ ~ x-range hyphen union + prerelease tuple rule
 
   // --- String: best-effort HTML→text extraction (1)
-  "strip-html"                    // models can't reliably strip markup unaided and fetch-url returns raw HTML by default
+  "strip-html",                   // models can't reliably strip markup unaided and fetch-url returns raw HTML by default
+
+  // --- Mission #11 additions (3)
+  "to-csv",                       // correct quoting/escaping (inverse of parse-csv) — error-prone unaided
+  "format-number",                // Intl locale/currency/percent rules — mis-grouped unaided
+  "contrast-ratio"                // exact WCAG luminance math + pass thresholds — not reliably computable
+
 ];
 
 export default PRIMARY_TOOL_NAMES;

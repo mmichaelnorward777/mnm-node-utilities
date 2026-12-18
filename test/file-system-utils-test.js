@@ -761,4 +761,233 @@ function assertFalse(val, msg = "") {
     if (val) throw new Error(`${msg ? msg + ": " : ""}Expected falsy value but got ${val}`);
 }
 
+// --- tree() fixtures: one unique scratch dir per test (async tests interleave)
+function makeTreeFixture(name, files, dirs) {
+    const base = path.join(TEST_BASE_DIR, name).replace(/\\/g, "/");
+    fs.rmSync(base, { recursive: true, force: true });
+    fs.mkdirSync(base, { recursive: true });
+    for (const f of files) { const full = path.join(base, ...f.split("/")); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, "x"); }
+    for (const d of dirs) fs.mkdirSync(path.join(base, ...d.split("/")), { recursive: true });
+    return base;
+}
+
+runner.describe('tree', () => {
+    runner.it('nested structure, dirs-first sorted, relative forward-slash paths', async () => {
+        const root = makeTreeFixture("tree-a", ["aa.txt", "zz.md", "dir-b/inner.txt", "dir-b/deeper/deep.txt"], ["dir-c"]);
+        try {
+            const r = await utils.tree({ root });
+            assertEqual(r.root.replace(/\\/g, "/").endsWith("sample-directory/tree-a"), true);
+            assertEqual(r.entries[0].name, "dir-b"); // dirs sort before files
+            assertEqual(r.entries.map((e) => e.name).join(","), "dir-b,dir-c,aa.txt,zz.md");
+            assertEqual(r.entries[0].path, "dir-b");
+            assertEqual(r.entries[0].children[0].path, "dir-b/deeper");
+            assertEqual(r.entries[0].children[1].path, "dir-b/inner.txt");
+            assertEqual(r.entries[0].children[0].children[0].name, "deep.txt");
+            assertEqual(r.truncated, false);
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+    runner.it('depth cap marks dirs truncated', async () => {
+        const root = makeTreeFixture("tree-b", ["dir-b/inner.txt"], []);
+        try {
+            const r = await utils.tree({ root, depth: 1 });
+            const dirB = r.entries.find((e) => e.name === "dir-b");
+            assertEqual(dirB.truncated, true);
+            assertEqual(dirB.children, undefined);
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+    runner.it('includeFiles false → directories only', async () => {
+        const root = makeTreeFixture("tree-c", ["f.txt"], ["d1"]);
+        try {
+            const r = await utils.tree({ root, includeFiles: false });
+            assertEqual(r.entries.map((e) => e.name).join(","), "d1");
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+    runner.it('excludedDirs skips named directories', async () => {
+        const root = makeTreeFixture("tree-d", [], ["skipme", "keepme"]);
+        try {
+            const r = await utils.tree({ root, excludedDirs: ["skipme"] });
+            assertEqual(r.entries.map((e) => e.name).join(","), "keepme");
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+    runner.it('maxEntries caps the walk with truncated flag', async () => {
+        const root = makeTreeFixture("tree-e", ["a.txt", "b.txt", "c.txt", "d.txt"], []);
+        try {
+            const r = await utils.tree({ root, maxEntries: 2 });
+            assertEqual(r.truncated, true);
+            assertEqual(r.entryCount, 2);
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+    runner.it('includeSizes adds byte sizes', async () => {
+        const root = makeTreeFixture("tree-f", [], []);
+        fs.writeFileSync(path.join(root, "sized.txt"), "12345");
+        try {
+            const r = await utils.tree({ root, includeSizes: true });
+            const sized = r.entries.find((e) => e.name === "sized.txt");
+            assertEqual(sized.size, 5);
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+    runner.it('denied outside allowed paths', async () => {
+        let denied = false;
+        try {
+            await utils.tree({ root: "C:/Windows" });
+        } catch (e) {
+            denied = /Denied Access Error/.test(e.message);
+        }
+        assertTrue(denied);
+    });
+});
+
+runner.describe('progress + cursor (mission #6b/#6d)', () => {
+
+    const seedProgressDir = (name, fileCount) => {
+        const root = path.join(TEST_BASE_DIR, name).replace(/\\/g, "/");
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.mkdirSync(path.join(root, "sub"), { recursive: true });
+        for (let i = 0; i < fileCount; i += 1) {
+            fs.writeFileSync(path.join(root, i % 2 === 0 ? `${name}-${i}.txt` : path.join("sub", `${name}-${i}.txt`)), `needle ${i}\nfiller\n`);
+        }
+        return root;
+    };
+
+    runner.it('getAllFilesRecursively: onProgress fires per visited entry incl. nested', async () => {
+        const root = seedProgressDir("prog-list", 5);
+        try {
+            const seen = [];
+            await getAllFilesRecursively(root, [], (info) => seen.push(info));
+            // 2 entries at root (file + sub dir) + files inside sub; must cover both units and phases
+            assertTrue(seen.length >= 5, `expected >=5 progress events, got ${seen.length}`);
+            assertTrue(seen.some((e) => e.unit === "dir"), "a dir entry is reported");
+            assertTrue(seen.some((e) => e.unit === "file" && e.phase === "scan"), "files reported with phase scan");
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
+    runner.it('searchInFiles: onProgress fires per scanned file', async () => {
+        const root = seedProgressDir("prog-search", 4);
+        try {
+            const seen = [];
+            const r = await searchInFiles({ path: root, pattern: "needle", onProgress: (info) => seen.push(info) });
+            assertEqual(r.filesScanned, 4);
+            assertEqual(seen.length, 4);
+            assertTrue(seen.every((e) => e.unit === "file" && e.phase === "scan"));
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
+    runner.it('deleteAllFilesInDirPath: onProgress fires per deleted file (recursive)', async () => {
+        const root = seedProgressDir("prog-del", 4);
+        const seen = [];
+        const r = await deleteAllFilesInDirPath(root, true, (info) => seen.push(info));
+        assertEqual(r.result, true);
+        assertEqual(seen.length, 4);
+        assertTrue(seen.every((e) => e.unit === "file" && e.phase === "delete"));
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    runner.it('deleteAllInDirPath: onProgress covers files and dirs', async () => {
+        const root = path.join(TEST_BASE_DIR, "prog-delall").replace(/\\/g, "/");
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.mkdirSync(path.join(root, "inner"), { recursive: true });
+        fs.writeFileSync(path.join(root, "a.txt"), "x");
+        fs.writeFileSync(path.join(root, "b.txt"), "y");
+        const seen = [];
+        const r = await deleteAllInDirPath(root, (info) => seen.push(info));
+        assertEqual(r.result, true);
+        assertEqual(seen.filter((e) => e.unit === "file").length, 2);
+        assertEqual(seen.filter((e) => e.unit === "dir").length, 1);
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    runner.it('a throwing onProgress callback never breaks the operation', async () => {
+        const root = seedProgressDir("prog-boom", 3);
+        try {
+            const r = await searchInFiles({ path: root, pattern: "needle", onProgress: () => { throw new Error("boom"); } });
+            assertEqual(r.filesScanned, 3);
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
+    // --- #6d continuation cursors ---
+
+    const seedCursorFile = (dir, lines, extraFile) => {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "a.txt"), lines.join("\n"));
+        if (extraFile) fs.writeFileSync(path.join(dir, "b.txt"), extraFile);
+    };
+
+    runner.it('searchInFiles: cursor pages walk the full match set and terminate cleanly', async () => {
+        const root = path.join(TEST_BASE_DIR, "cur-search").replace(/\\/g, "/");
+        fs.rmSync(root, { recursive: true, force: true });
+        seedCursorFile(root, Array.from({ length: 9 }, (_, i) => `needle-${i}`), "filler\n");
+        try {
+            let cursor = "start";
+            let all = [];
+            let pages = 0;
+            while (cursor && pages < 10) {
+                const r = await searchInFiles({ path: root, pattern: "needle", maxMatches: 4, cursor });
+                assertTrue(!r.error, `page ${pages} error: ${r.error}`);
+                all = all.concat(r.matches.map((m) => m.text));
+                cursor = r.nextCursor ?? null;
+                if (!cursor) assertTrue(!r.truncated, "final page must not claim truncation");
+                pages += 1;
+            }
+            assertEqual(pages, 3);
+            assertEqual(all, Array.from({ length: 9 }, (_, i) => `needle-${i}`));
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
+    runner.it('searchInFiles: default (no cursor) output unchanged — capped, truncated, NO nextCursor field', async () => {
+        const root = path.join(TEST_BASE_DIR, "cur-default").replace(/\\/g, "/");
+        fs.rmSync(root, { recursive: true, force: true });
+        seedCursorFile(root, Array.from({ length: 9 }, (_, i) => `needle-${i}`), null);
+        try {
+            const r = await searchInFiles({ path: root, pattern: "needle", maxMatches: 4 });
+            assertEqual(r.matches.length, 4);
+            assertEqual(r.truncated, true);
+            assertFalse("nextCursor" in r, "default result must not grow a nextCursor field");
+            const exact = await searchInFiles({ path: root, pattern: "needle" });
+            assertEqual(exact.matches.length, 9);
+            assertFalse("nextCursor" in exact);
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
+    runner.it('searchInFiles: invalid cursor → error field (fail-closed, no throw)', async () => {
+        const root = path.join(TEST_BASE_DIR, "cur-bad").replace(/\\/g, "/");
+        fs.rmSync(root, { recursive: true, force: true });
+        seedCursorFile(root, ["needle-0"], null);
+        try {
+            const r = await searchInFiles({ path: root, pattern: "needle", cursor: "bogus!!!" });
+            assertEqual(r.error, "Invalid cursor");
+            assertEqual(r.matches.length, 0);
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
+    runner.it('findFilesByPattern: cursor pages, clean termination, default stays sorted/uncursed', async () => {
+        const root = path.join(TEST_BASE_DIR, "cur-glob").replace(/\\/g, "/");
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.mkdirSync(root, { recursive: true });
+        for (let i = 0; i < 7; i += 1) fs.writeFileSync(path.join(root, `g${i}.txt`), "");
+        try {
+            const legacy = await findFilesByPattern({ root, pattern: "*.txt", maxResults: 3 });
+            assertEqual(legacy.matches.length, 3);
+            assertTrue(legacy.truncated);
+            assertFalse("nextCursor" in legacy);
+
+            let cursor = "start";
+            let all = [];
+            let pages = 0;
+            while (cursor && pages < 10) {
+                const r = await findFilesByPattern({ root, pattern: "*.txt", maxResults: 3, cursor });
+                assertTrue(!r.error, `page ${pages} error: ${r.error}`);
+                all = all.concat(r.matches);
+                cursor = r.nextCursor ?? null;
+                if (!cursor) assertTrue(!r.truncated, "final page must not claim truncation");
+                pages += 1;
+            }
+            assertEqual(pages, 3);
+            assertEqual([...all].sort(), ["g0.txt", "g1.txt", "g2.txt", "g3.txt", "g4.txt", "g5.txt", "g6.txt"]);
+            const bad = await findFilesByPattern({ root, pattern: "*.txt", cursor: "not-a-cursor!!" });
+            assertEqual(bad.error, "Invalid cursor");
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
+});
+
 runner.end();

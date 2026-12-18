@@ -130,6 +130,10 @@ CLI Tools
     - [Stats Utils](#stats-utils)
     - [Data Utils](#data-utils)
     - [Semver Utils](#semver-utils)
+    - [Number Utils](#number-utils)
+    - [Table Utils](#table-utils)
+    - [Color Utils](#color-utils)
+    - [JWT Utils](#jwt-utils)
 4. [Testing](#testing)
 5. [MCP Server Integration](#mcp-server-integration)
 6. [License](#license)
@@ -1187,7 +1191,7 @@ Synchronously appends data to a file. Same contract as `appendFile`.
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "write" permission.
 
-#### 46. `searchInFiles({ path, pattern, filePattern, caseSensitive, contextLines, maxMatches, maxPerFile, excludedDirs, maxFileSizeBytes })`
+#### 46. `searchInFiles({ path, pattern, filePattern, caseSensitive, contextLines, maxMatches, maxPerFile, excludedDirs, maxFileSizeBytes, cursor, onProgress })`
 
 Regex search over a permission-gated directory tree. Binary files (containing a NUL byte) and files larger than `maxFileSizeBytes` (default `2,000,000`) are skipped.
 
@@ -1200,12 +1204,15 @@ Regex search over a permission-gated directory tree. Binary files (containing a 
     *   `maxMatches` (`number`, optional): Total cap, default `200`.
     *   `maxPerFile` (`number`, optional): Per-file cap, default `50`.
     *   `excludedDirs` (`string[]`, optional): Directory names to skip anywhere in the tree.
+    *   `maxFileSizeBytes` (`number`, optional): files larger than this are skipped (default `2,000,000`).
+    *   `cursor` (`string`, optional): Continuation cursor — `"start"` for page 0, then follow `nextCursor` to page past the cap (walk-order pages; omit for the legacy capped output, unchanged bit-for-bit).
+    *   `onProgress` (`Function`, optional): Fires once per scanned file (`{ unit, phase, path }`); exceptions are swallowed (progress is best-effort). Over MCP this feeds `notifications/progress`.
 *   **Returns:**
-    *   `Promise<Object>`: `{ matches: [{ file, line, text, context? }], truncated, filesScanned, error? }` — `file` paths are root-relative and forward-slash separated; `truncated` is `true` when a cap cut results. An invalid regex or a walk failure sets `error` instead of throwing. Symlinks/junctions are never followed (see File System docs, "Tree-walk semantics").
+    *   `Promise<Object>`: `{ matches: [{ file, line, text, context? }], truncated, filesScanned, nextCursor?, error? }` — `file` paths are root-relative and forward-slash separated; `truncated` is `true` when a cap cut results (with `cursor`: more matches remain). An invalid regex/cursor or a walk failure sets `error` instead of throwing. Symlinks/junctions are never followed (see File System docs, "Tree-walk semantics").
 *   **Throws:**
     *   `Error`: If the path is not allowed or lacks "read" permission.
 
-#### 47. `findFilesByPattern({ root, pattern, excludedDirs, maxResults })`
+#### 47. `findFilesByPattern({ root, pattern, excludedDirs, maxResults, cursor })`
 
 Glob file discovery.
 
@@ -1214,8 +1221,23 @@ Glob file discovery.
     *   `pattern` (`string`): Glob. Without `/` it matches **base names at any depth** (`"*.js"` finds `src/a.js`); with `/` it matches the root-relative path (`"src/**/*.ts"`). Subset: `*`, `?`, `**` — braces, character classes, and extended globs are **not** supported; every other character is literal. The hand-rolled matcher is identical on every Node version (≥ 18), so results are deterministic.
     *   `excludedDirs` (`string[]`, optional): Directory names to skip anywhere.
     *   `maxResults` (`number`, optional): Cap, default `1000`.
+    *   `cursor` (`string`, optional): Continuation cursor (same flow as `searchInFiles`). Paginated pages come back in **walk order** (a partial page cannot be globally sorted); without `cursor` the output stays sorted, capped, and gains no `nextCursor` field (legacy contract unchanged).
 *   **Returns:**
-    *   `Promise<Object>`: `{ matches: string[], truncated, error? }` — root-relative, forward-slash separated, **sorted** (deterministic). Symlinks/junctions are never followed — no link-escape, no link-loop hangs.
+    *   `Promise<Object>`: `{ matches: string[], truncated, nextCursor?, error? }` — root-relative, forward-slash separated; **sorted** when not paginating, **walk-order pages** when paginating (both deterministic for an unchanged tree). Symlinks/junctions are never followed — no link-escape, no link-loop hangs.
+*   **Throws:**
+    *   `Error`: If the root is not allowed or lacks "read" permission.
+
+#### 48. `tree({ root, depth, includeFiles, includeSizes, excludedDirs, maxEntries })`
+
+Permission-gated directory tree — nested, deterministic, fail-safe caps.
+
+*   **Arguments (options object):**
+    *   `root` (`string`): Directory to walk — needs "read".
+    *   `depth` (`number`, optional): Max levels (`1` = top level only); a directory at the cap is marked `truncated: true` with no children.
+    *   `includeFiles` (`boolean`, optional, default `true`) / `includeSizes` (`boolean`, optional, default `false`).
+    *   `excludedDirs` (`string[]`, optional): Names to skip anywhere; `maxEntries` (`number`, optional, default `1000`) aborts the walk fail-safe with `truncated: true`.
+*   **Returns:**
+    *   `Promise<Object>`: `{ root, entries, entryCount, truncated, error? }` — nested nodes `{ name, path, type, children?, size? }`, **dirs-first sorted**, `path` root-relative with forward slashes. Symlinks/junctions skipped (same walker semantics as #46/#47).
 *   **Throws:**
     *   `Error`: If the root is not allowed or lacks "read" permission.
 
@@ -1800,6 +1822,30 @@ Best-effort plain-text extraction from HTML markup. Drops comments and script/st
 *   **Returns:**
     *   `string`: The extracted plain text.
 
+#### 11. `base64UrlEncode(str, encoding)`
+
+RFC 4648 §5 base64url (alphabet `-_`, no padding — the JWT convention). Input read as UTF-8 (or any named Buffer encoding).
+
+#### 12. `base64UrlDecode(str)`
+
+Strict base64url decode → UTF-8. Standard-base64 `+`/`/` and impossible lengths throw `Error` (`Invalid base64url input`); optional trailing padding accepted.
+
+#### 13. `hexEncode(str)` / 14. `hexDecode(str)`
+
+Base16: UTF-8 → lowercase hex; strict hex → UTF-8 (odd length or non-hex throw `Error` (`Invalid hex input`)).
+
+#### 15. `base32Encode(str, { padding })`
+
+RFC 4648 §6 base32 (`A-Z 2-7`); padding `=` to a multiple of 8 on by default (`f` → `MY======`, `foobar` → `MZXW6YTBOI======`).
+
+#### 16. `base32Decode(str)`
+
+Strict base32 decode: case-insensitive, optional padding; rejects `0/1/8/9` and impossible group sizes 1/3/6 (`Error` `Invalid base32 input`).
+
+#### 17. `extractRegexAll(str, pattern, flags)`
+
+All regex matches as data: `{ matches: [{ match, index, captures?, groups? }], count }` — `g` forced. Invalid pattern → `{ matches: [], count: 0, error }`, never a throw.
+
 ---
 
 ## URL Utils
@@ -2114,6 +2160,74 @@ npm run test-semver-utils
 
 ---
 
+## Number Utils
+
+Zero-dependency **locale-aware number formatting/parsing** on core `Intl.NumberFormat`. Intl separator/currency/percent rules are a model error zone; these compute them deterministically. Pure, **never throws** — `{ statusOk, … }` envelopes, same contract as Semver. Full detail in [`docs/number-utils.md`](docs/number-utils.md).
+
+### Testing the Module
+
+```bash
+npm run test-number-utils
+```
+
+### API Reference
+
+*   **`formatNumber(value, options)`** → `{ statusOk, formatted, number, locale }` — `style` `decimal|percent|currency|unit`, `notation` (incl. `compact`), sign/grouping/fraction-digit control; bad value/options → `statusOk:false`.
+*   **`parseNumber(value, { locale })`** → `{ statusOk, number, locale }` — inverse of the decimal style: strips the locale group separator, maps its decimal separator, accepts sign/scientific/U+2212; percent/currency text and non-ASCII digits are **rejected**, never misread.
+
+---
+
+## Table Utils
+
+Zero-dependency **table writers** — the exact inverse of `parseCsv`. Pure string builders; non-array input → `""`. Full detail in [`docs/table-utils.md`](docs/table-utils.md).
+
+### Testing the Module
+
+```bash
+npm run test-table-utils
+```
+
+### API Reference
+
+*   **`toCsv(rows, { columns, delimiter, quote, escape, header, lineEnding })`** → CSV string — quotes only when needed, doubles internal quotes; `parseCsv(toCsv(rows, o), o)` round-trips. Object rows use first-seen key order (or explicit `columns`).
+*   **`toMarkdownTable(rows, { columns, header })`** → GFM pipe table (pipes escaped, cell newlines → `<br>`).
+*   **`formatTable(rows, { columns, header, padding, maxWidth })`** → plain monospace-aligned table; `maxWidth` clips with `…`.
+
+---
+
+## Color Utils
+
+Zero-dependency **color conversion + WCAG contrast** — exact luminance math and threshold boundaries, not reliably computable unaided. **Never throws** — `{ statusOk, … }` envelopes. Full detail in [`docs/color-utils.md`](docs/color-utils.md).
+
+### Testing the Module
+
+```bash
+npm run test-color-utils
+```
+
+### API Reference
+
+*   **`colorConvert(color)`** → `{ statusOk, rgb, hsl, hex, css }` — parses hex (3/4/6/8-digit), `rgb()`/`rgba()`, `hsl()`/`hsla()` (comma or space syntax, % channels); alpha appended to `hex` only when `a < 1`; channels clamp; named colors not parsed.
+*   **`contrastRatio(fg, bg)`** → `{ statusOk, ratio, luminance, wcag }` — WCAG 2.x ratio (2 dp) + AA/AAA normal/large pass flags. Known: black/white = 21; `#767676` on white = 4.54.
+
+---
+
+## JWT Utils
+
+Zero-dependency **decode-only** JWT inspection. Deliberately **no signature verification, no secrets** — a decoded payload is untrusted data and every success result says `unverified: true`. **Never throws** — `statusOk:false` on any malformation. Full detail in [`docs/jwt-utils.md`](docs/jwt-utils.md).
+
+### Testing the Module
+
+```bash
+npm run test-jwt-utils
+```
+
+### API Reference
+
+*   **`decodeJwt(token)`** → `{ statusOk: true, unverified: true, header, payload, signature, claimsFormatted, expired? }` — strict base64url + JSON decode of header/payload (both must be objects); `iat`/`exp`/`nbf` formatted as UTC ISO; `expired` present when `exp` is numeric. Wrong part counts, non-base64url, non-object segments → `statusOk:false`.
+
+---
+
 ## Testing
 
 Each module has its own test suite. You can test for specific modules using the scripts defined in `package.json`.
@@ -2136,6 +2250,10 @@ npm run test-network-utils
 npm run test-stats-utils
 npm run test-data-utils
 npm run test-semver-utils
+npm run test-number-utils
+npm run test-table-utils
+npm run test-color-utils
+npm run test-jwt-utils
 ```
 
 ---
@@ -2228,8 +2346,8 @@ paths can be passed inline (`--allowed-paths` / `MNM_ALLOWED_PATHS`) or via a
 JSON config file (`--config <path>` / `MNM_CONFIG`), and network grants for
 `fetch-url` via `--allowed-hosts` / config `networkAllowedHosts` /
 `MNM_ALLOWED_HOSTS` — the toolset selector (`--toolset primary|all|<json-file>`
-/ `MNM_TOOLSET`, defaulting to a curated **49**-tool agent set instead of the
-full **149** to keep MCP client context small — see
+/ `MNM_TOOLSET`, defaulting to a curated **53**-tool agent set instead of the
+full **165** to keep MCP client context small — see
 [`mcp/TOOLS.md`](mcp/TOOLS.md) for the tool-by-tool reference), and the
 **fail-closed boot** rule: without an explicit path grant the server refuses
 to start (the old warn-and-serve auto-safe-paths fallback is opt-in via
@@ -2241,7 +2359,7 @@ is required and there is no unauthenticated HTTP mode. Container/systemd
 deployment posture — with the honest framing that OS-level isolation, not the
 permission model, is the real security boundary — is in
 [`mcp/DEPLOYMENT.md`](mcp/DEPLOYMENT.md). The full
-tool-descriptor catalog (153 descriptors) lives at
+tool-descriptor catalog (169 descriptors) lives at
 [`mcp/tools/secondary-all-tools.js`](mcp/tools/secondary-all-tools.js);
 `index.js` still exports `getMcpTools` from there, so the integration code
 above is unchanged.

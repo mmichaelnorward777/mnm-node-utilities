@@ -1,6 +1,6 @@
 /**
- * The COMPLETE MCP tool-descriptor catalog for mnm-node-utilities (153 descriptors;
- * the callback registry adds 8 more at runtime → 161 total names, 149 registrable
+ * The COMPLETE MCP tool-descriptor catalog for mnm-node-utilities (169 descriptors;
+ * the callback registry adds 8 more at runtime → 177 total names, 165 registrable
  * — the 12 isSync variants ship as library calls per the host contract).
  *
  * Relocated here from the repository root (`tools.js`) on 2026-12-14 so the MCP
@@ -11,6 +11,37 @@
  * The library remains the source of truth for tool behavior; the server selects
  * a subset via its toolset option (see mcp/tools/primary-reduced.js).
  */
+/**
+ * MCP progress notifications (mission #6b). Returns undefined unless the call
+ * carries a progress token in its `_meta` (i.e. the client asked for updates).
+ * The library's long walkers call the returned reporter once per processed
+ * unit; we count units (monotonic per spec) and throttle to at most one
+ * `notifications/progress` per intervalMs — except the FIRST report, which
+ * always fires so even small operations prove the path end-to-end. Progress
+ * is best-effort: a vanished client must never break the tool call.
+ */
+function progressReporterFor(extra, { intervalMs = 200, label = "units" } = {}) {
+  const progressToken = extra?._meta?.progressToken;
+  if (progressToken === undefined || progressToken === null || typeof extra?.sendNotification !== "function") {
+    return undefined;
+  }
+  let done = 0;
+  let lastSent = 0;
+  return (info) => {
+    done += 1;
+    const now = Date.now();
+    if (lastSent !== 0 && now - lastSent < intervalMs) return;
+    lastSent = now;
+    const last = info?.path ? String(info.path).split(/[\\/]/).pop() : "";
+    void extra
+      .sendNotification({
+        method: "notifications/progress",
+        params: { progressToken, progress: done, message: `${label}: ${done}${last ? ` (last: ${last})` : ""}` }
+      })
+      .catch(() => { /* client gone mid-call — progress is best-effort */ });
+  };
+}
+
 export default function getMcpTools(z, utils) {
   // Shared schema fragments (mission #7 date-arithmetic family).
   const localParts = z.object({
@@ -1238,8 +1269,8 @@ export default function getMcpTools(z, utils) {
       metadata : {
         group : "fs-file-utillities",
       },
-      handler: async ({ path, excludedFolders }) => {
-        const result = await utils.getAllFilesRecursively(path, excludedFolders);
+      handler: async ({ path, excludedFolders }, extra) => {
+        const result = await utils.getAllFilesRecursively(path, excludedFolders, progressReporterFor(extra, { label: "scanned" }));
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     },
@@ -1354,8 +1385,8 @@ export default function getMcpTools(z, utils) {
       metadata : {
         group : "fs-file-utillities",
       },
-      handler: async ({ path, recursive }) => {
-        const result = await utils.deleteAllFilesInDirPath(path, recursive);
+      handler: async ({ path, recursive }, extra) => {
+        const result = await utils.deleteAllFilesInDirPath(path, recursive, progressReporterFor(extra, { label: "files deleted" }));
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     },
@@ -1376,8 +1407,8 @@ export default function getMcpTools(z, utils) {
       metadata : {
         group : "fs-directory-utillities",
       },
-      handler: async ({ path }) => {
-        const result = await utils.deleteAllDirsInDirPath(path);
+      handler: async ({ path }, extra) => {
+        const result = await utils.deleteAllDirsInDirPath(path, { recursive: true }, progressReporterFor(extra, { label: "dirs deleted" }));
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     },
@@ -1398,8 +1429,8 @@ export default function getMcpTools(z, utils) {
       metadata : {
         group : "fs-directory-utillities",
       },
-      handler: async ({ path }) => {
-        const result = await utils.deleteAllInDirPath(path);
+      handler: async ({ path }, extra) => {
+        const result = await utils.deleteAllInDirPath(path, progressReporterFor(extra, { label: "entries deleted" }));
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     },
@@ -1421,8 +1452,8 @@ export default function getMcpTools(z, utils) {
       metadata : {
         group : "fs-file-utillities",
       },
-      handler: async ({ path, recursive }) => {
-        const result = await utils.deleteAllEmptyFilesInDirectory(path, recursive);
+      handler: async ({ path, recursive }, extra) => {
+        const result = await utils.deleteAllEmptyFilesInDirectory(path, recursive, progressReporterFor(extra, { label: "empty files deleted" }));
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     },
@@ -2261,17 +2292,18 @@ export default function getMcpTools(z, utils) {
     searchInFiles: {
       urlName: "search-in-files",
       title: "Search In Files",
-      description: "Regex search over a permission-gated directory tree. filePattern is a glob over file base names (subset: * ? **). Binary/oversized files are skipped; results are capped (match entries carry file relative to root, 1-based line, text, optional context).",
+      description: "Regex search over a permission-gated directory tree. filePattern is a glob over file base names (subset: * ? **). Binary/oversized files are skipped; results are capped (match entries carry file relative to root, 1-based line, text, optional context). Pass cursor:\"start\" then follow nextCursor to page truncated results without the cap (walk-order pages). Calls carrying a progress token receive notifications/progress while the tree is walked.",
       inputSchema: z.object({
         path: z.string().describe("Root directory to search (requires read permission)"),
         pattern: z.string().describe("JavaScript regular expression to match per line"),
         filePattern: z.string().optional().describe("Glob over file base names, e.g. '*.js' or '**/*.test.ts' (default: all files)"),
         caseSensitive: z.boolean().optional().default(false).describe("Case-sensitive matching (default false)"),
         contextLines: z.number().optional().default(0).describe("Lines of context before/after each match (default 0)"),
-        maxMatches: z.number().optional().default(200).describe("Total match cap (default 200)"),
+        maxMatches: z.number().optional().default(200).describe("Matches per page (default 200)"),
         maxPerFile: z.number().optional().default(50).describe("Per-file match cap (default 50)"),
         excludedDirs: z.array(z.string()).optional().describe("Directory NAMES to skip anywhere in the tree, e.g. ['node_modules','.git']"),
-        maxFileSizeBytes: z.number().optional().default(2000000).describe("Skip files larger than this (default 2,000,000)")
+        maxFileSizeBytes: z.number().optional().default(2000000).describe("Skip files larger than this (default 2,000,000)"),
+        cursor: z.string().optional().describe("Pagination: \"start\" for page 0, or the nextCursor from a previous page (invalid cursor → error field). Omit for the legacy single-cap behavior")
       }),
       outputSchema: z.object({
         result: z.object({
@@ -2283,17 +2315,20 @@ export default function getMcpTools(z, utils) {
           })),
           truncated: z.boolean().describe("true when a cap cut the results"),
           filesScanned: z.number().describe("Text files actually scanned"),
-          error: z.string().optional().describe("Set when the regex was invalid or the walk failed")
+          nextCursor: z.string().optional().describe("Continuation cursor (only when cursor was passed and more matches remain)"),
+          error: z.string().optional().describe("Set when the regex/cursor was invalid or the walk failed")
         })
       }),
       metadata : {
         group : "fs-file-utillities",
       },
-      handler: async ({ path, pattern, filePattern, caseSensitive, contextLines, maxMatches, maxPerFile, excludedDirs, maxFileSizeBytes }) => {
+      handler: async ({ path, pattern, filePattern, caseSensitive, contextLines, maxMatches, maxPerFile, excludedDirs, maxFileSizeBytes, cursor }, extra) => {
         const result = await utils.searchInFiles({
           path, pattern, filePattern, caseSensitive, contextLines, maxMatches, maxPerFile,
           excludedDirs: excludedDirs ?? [],
-          maxFileSizeBytes
+          maxFileSizeBytes,
+          cursor: cursor ?? null,
+          onProgress: progressReporterFor(extra, { label: "files scanned" })
         });
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
@@ -2301,25 +2336,27 @@ export default function getMcpTools(z, utils) {
     findFilesByPattern: {
       urlName: "find-files-by-pattern",
       title: "Find Files By Pattern",
-      description: "Glob discovery over a permission-gated tree (e.g. '**/*.js'). Documented subset: * (within a segment), ? (single char), ** (across directories); everything else is literal. Returns root-relative paths, sorted, capped (maxResults).",
+      description: "Glob discovery over a permission-gated tree (e.g. '**/*.js'). Documented subset: * (within a segment), ? (single char), ** (across directories); everything else is literal. Returns root-relative paths, sorted, capped (maxResults). Pass cursor:\"start\" then follow nextCursor to page truncated results (walk-order pages).",
       inputSchema: z.object({
         root: z.string().describe("Root directory (requires read permission)"),
         pattern: z.string().describe("Glob pattern; without '/' it matches base names at any depth, with '/' it matches the relative path"),
         excludedDirs: z.array(z.string()).optional().describe("Directory NAMES to skip anywhere in the tree, e.g. ['node_modules']"),
-        maxResults: z.number().optional().default(1000).describe("Result cap (default 1000)")
+        maxResults: z.number().optional().default(1000).describe("Results per page (default 1000)"),
+        cursor: z.string().optional().describe("Pagination: \"start\" for page 0, or the nextCursor from a previous page (invalid cursor → error field). Omit for the legacy sorted single-cap behavior")
       }),
       outputSchema: z.object({
         result: z.object({
-          matches: z.array(z.string()).describe("Root-relative file paths, forward-slash separated, sorted"),
-          truncated: z.boolean().describe("true when maxResults cut the list"),
-          error: z.string().optional().describe("Set when the pattern was invalid or the walk failed")
+          matches: z.array(z.string()).describe("Root-relative file paths, forward-slash separated (sorted when no cursor; walk-order when paginating)"),
+          truncated: z.boolean().describe("true when the page cap cut the list"),
+          nextCursor: z.string().optional().describe("Continuation cursor (only when cursor was passed and more results remain)"),
+          error: z.string().optional().describe("Set when the pattern/cursor was invalid or the walk failed")
         })
       }),
       metadata : {
         group : "fs-directory-utillities",
       },
-      handler: async ({ root, pattern, excludedDirs, maxResults }) => {
-        const result = await utils.findFilesByPattern({ root, pattern, excludedDirs: excludedDirs ?? [], maxResults });
+      handler: async ({ root, pattern, excludedDirs, maxResults, cursor }) => {
+        const result = await utils.findFilesByPattern({ root, pattern, excludedDirs: excludedDirs ?? [], maxResults, cursor: cursor ?? null });
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     },
@@ -3103,6 +3140,331 @@ export default function getMcpTools(z, utils) {
       metadata: { group: "semver-utillities" },
       handler: async ({ version, release, identifier }) => {
         const result = utils.incrementVersion(version, release, { identifier });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+
+    // ============================================================
+    // MISSION #11 (2026-12-18): codecs, regex extract, number/table/color/jwt
+    // ============================================================
+
+    // --- STRING: codecs + regex extraction
+    base64UrlEncode: {
+      urlName: "base64-url-encode",
+      title: "Base64url Encode",
+      description: "RFC 4648 §5 base64url encode (URL-safe alphabet -/_, no padding — the JWT convention). Input read as UTF-8 (or any Buffer encoding name).",
+      inputSchema: z.object({
+        str: z.string().describe("Text to encode"),
+        encoding: z.string().optional().describe("Input encoding (default utf8)")
+      }),
+      outputSchema: z.object({ result: z.string() }),
+      metadata: { group: "string-utillities" },
+      handler: async ({ str, encoding }) => {
+        const result = utils.base64UrlEncode(str, encoding ?? "utf8");
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    base64UrlDecode: {
+      urlName: "base64-url-decode",
+      title: "Base64url Decode",
+      description: "Strict base64url decode to UTF-8. Rejects standard-base64 chars (+/), impossible lengths; accepts optional trailing padding. Throws (isError) on invalid input rather than returning garbage.",
+      inputSchema: z.object({ str: z.string().describe("base64url string") }),
+      outputSchema: z.object({ result: z.string() }),
+      metadata: { group: "string-utillities" },
+      handler: async ({ str }) => {
+        const result = utils.base64UrlDecode(str);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    hexEncode: {
+      urlName: "hex-encode",
+      title: "Hex Encode",
+      description: "UTF-8 text → lowercase hex (base16).",
+      inputSchema: z.object({ str: z.string() }),
+      outputSchema: z.object({ result: z.string() }),
+      metadata: { group: "string-utillities" },
+      handler: async ({ str }) => {
+        const result = utils.hexEncode(str);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    hexDecode: {
+      urlName: "hex-decode",
+      title: "Hex Decode",
+      description: "Strict hex decode (even length, hex digits only) → UTF-8 text. Throws (isError) on invalid input.",
+      inputSchema: z.object({ str: z.string() }),
+      outputSchema: z.object({ result: z.string() }),
+      metadata: { group: "string-utillities" },
+      handler: async ({ str }) => {
+        const result = utils.hexDecode(str);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    base32Encode: {
+      urlName: "base32-encode",
+      title: "Base32 Encode",
+      description: "RFC 4648 §6 base32 encode (A-Z 2-7). Padding on by default; {padding:false} for the unpadded variant.",
+      inputSchema: z.object({
+        str: z.string(),
+        padding: z.boolean().optional().describe("Pad with = to a multiple of 8 (default true)")
+      }),
+      outputSchema: z.object({ result: z.string() }),
+      metadata: { group: "string-utillities" },
+      handler: async ({ str, padding }) => {
+        const result = utils.base32Encode(str, { padding: padding ?? true });
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    base32Decode: {
+      urlName: "base32-decode",
+      title: "Base32 Decode",
+      description: "Strict base32 decode (case-insensitive, optional padding). Rejects non-alphabet chars and impossible group sizes 1/3/6. Throws (isError) on invalid input.",
+      inputSchema: z.object({ str: z.string() }),
+      outputSchema: z.object({ result: z.string() }),
+      metadata: { group: "string-utillities" },
+      handler: async ({ str }) => {
+        const result = utils.base32Decode(str);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    extractRegexAll: {
+      urlName: "extract-regex-all",
+      title: "Extract All Regex Matches",
+      description: "Every regex match with position, numbered captures and named groups. Flags default \"g\" (global is forced). Invalid pattern → { matches: [], count: 0, error } instead of a throw.",
+      inputSchema: z.object({
+        str: z.string().describe("Text to scan"),
+        pattern: z.string().describe("Regex source (JS syntax)"),
+        flags: z.string().optional().describe("Regex flags (default \"g\"; e.g. \"gi\")")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          matches: z.array(z.object({
+            match: z.string(),
+            index: z.number(),
+            captures: z.array(z.any()).optional(),
+            groups: z.record(z.string(), z.any()).optional()
+          })),
+          count: z.number(),
+          error: z.string().optional()
+        })
+      }),
+      metadata: { group: "string-utillities" },
+      handler: async ({ str, pattern, flags }) => {
+        const result = utils.extractRegexAll(str, pattern, flags ?? "g");
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+
+    // --- NUMBER: Intl formatting/parsing (never throws; statusOk envelopes)
+    formatNumber: {
+      urlName: "format-number",
+      title: "Format Number (Intl)",
+      description: "Locale-aware number formatting via Intl.NumberFormat: styles decimal|percent|currency|unit, notation (compact/scientific), sign/grouping/fraction-digit control. Never throws — { statusOk:false, message } on bad value/options.",
+      inputSchema: z.object({
+        value: z.union([z.string(), z.number()]).describe("Finite number or numeric string"),
+        locale: z.string().optional().describe("BCP-47 locale (default en-US)"),
+        style: z.enum(["decimal", "percent", "currency", "unit"]).optional(),
+        currency: z.string().optional().describe("ISO 4217 code, for style=currency"),
+        unit: z.string().optional().describe("e.g. \"kilometer\", for style=unit"),
+        notation: z.enum(["standard", "scientific", "engineering", "compact"]).optional(),
+        signDisplay: z.enum(["auto", "never", "always", "exceptZero"]).optional(),
+        useGrouping: z.boolean().optional(),
+        minimumFractionDigits: z.number().optional(),
+        maximumFractionDigits: z.number().optional()
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          formatted: z.string().optional(),
+          number: z.number().optional(),
+          locale: z.string().optional()
+        })
+      }),
+      metadata: { group: "number-utillities" },
+      handler: async ({ value, ...opts }) => {
+        const result = utils.formatNumber(value, opts);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    parseNumber: {
+      urlName: "parse-number",
+      title: "Parse Number (Intl locale)",
+      description: "Parse a locale-formatted plain number string (inverse of formatNumber decimal style): strips locale group separator, maps decimal separator, accepts sign/scientific/U+2212. Percent/currency text and non-ASCII digits are REJECTED, never misread. Never throws.",
+      inputSchema: z.object({
+        value: z.union([z.string(), z.number()]),
+        locale: z.string().optional().describe("BCP-47 locale (default en-US)")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          number: z.number().optional(),
+          locale: z.string().optional()
+        })
+      }),
+      metadata: { group: "number-utillities" },
+      handler: async ({ value, locale }) => {
+        const result = utils.parseNumber(value, locale ? { locale } : {});
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+
+    // --- TABLE: toCsv (parse-csv inverse) / markdown / plain table
+    toCsv: {
+      urlName: "to-csv",
+      title: "To CSV",
+      description: "Array of objects or arrays → RFC-4180 CSV (parse-csv's exact inverse: quote only when needed, internal quotes doubled; custom delimiter/escape line up with parse-csv). Object columns = first-seen key order unless `columns`. Non-array → \"\".",
+      inputSchema: z.object({
+        rows: z.array(z.any()).describe("Objects (or arrays) to serialize"),
+        columns: z.array(z.string()).optional().describe("Column order (object rows)"),
+        delimiter: z.string().optional().describe("Default ,"),
+        quote: z.string().optional().describe("Default \\\""),
+        escape: z.string().optional().describe("Default \\\" (doubling); other chars use escape+quote sequences"),
+        header: z.boolean().optional().describe("Emit header row for object rows (default true)"),
+        lineEnding: z.string().optional().describe("Default \\n; use \\r\\n for strict spreadsheets")
+      }),
+      outputSchema: z.object({ result: z.string() }),
+      metadata: { group: "table-utillities" },
+      handler: async (args) => {
+        const result = utils.toCsv(args.rows, args);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    toMarkdownTable: {
+      urlName: "to-markdown-table",
+      title: "To Markdown Table",
+      description: "Array of objects or arrays → GitHub-flavored-Markdown pipe table (pipes escaped, cell newlines → <br>). Empty/non-array input → \"\".",
+      inputSchema: z.object({
+        rows: z.array(z.any()),
+        columns: z.array(z.string()).optional(),
+        header: z.boolean().optional()
+      }),
+      outputSchema: z.object({ result: z.string() }),
+      metadata: { group: "table-utillities" },
+      handler: async (args) => {
+        const result = utils.toMarkdownTable(args.rows, args);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    formatTable: {
+      urlName: "format-table",
+      title: "Format Plain Table",
+      description: "Array of objects or arrays → plain-text aligned monospace table (dashed header rule; maxWidth clips cells with an ellipsis). Empty/non-array → \"\".",
+      inputSchema: z.object({
+        rows: z.array(z.any()),
+        columns: z.array(z.string()).optional(),
+        header: z.boolean().optional(),
+        padding: z.number().optional().describe("Spaces between columns (default 1)"),
+        maxWidth: z.number().optional().describe("Clip cells (0/off = unlimited)")
+      }),
+      outputSchema: z.object({ result: z.string() }),
+      metadata: { group: "table-utillities" },
+      handler: async (args) => {
+        const result = utils.formatTable(args.rows, args);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+
+    // --- COLOR: conversion + WCAG contrast
+    colorConvert: {
+      urlName: "color-convert",
+      title: "Color Convert",
+      description: "Parse hex (#RGB/#RGBA/#RRGGBB/#RRGGBBAA), rgb()/rgba(), hsl()/hsla() (comma or space syntax, percent channels) → rgb, hsl, hex (alpha appended only when a<1) and canonical css strings. Out-of-range channels clamp. Never throws — statusOk:false on garbage.",
+      inputSchema: z.object({ color: z.string().describe("CSS color string") }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          rgb: z.object({ r: z.number(), g: z.number(), b: z.number(), a: z.number() }).optional(),
+          hsl: z.object({ h: z.number(), s: z.number(), l: z.number() }).optional(),
+          hex: z.string().optional(),
+          css: z.object({ hex: z.string(), rgb: z.string(), hsl: z.string() }).optional()
+        })
+      }),
+      metadata: { group: "color-utillities" },
+      handler: async ({ color }) => {
+        const result = utils.colorConvert(color);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+    contrastRatio: {
+      urlName: "contrast-ratio",
+      title: "WCAG Contrast Ratio",
+      description: "WCAG 2.x contrast ratio (L1+0.05)/(L2+0.05) between two colors, plus both relative luminances and the AA/AAA normal/large pass flags (4.5/3.0/7.0/4.5). Never throws.",
+      inputSchema: z.object({
+        foreground: z.string().describe("Any parseable color string"),
+        background: z.string()
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          ratio: z.number().optional(),
+          luminance: z.object({ foreground: z.number(), background: z.number() }).optional(),
+          wcag: z.object({
+            AA_normal: z.boolean(), AA_large: z.boolean(),
+            AAA_normal: z.boolean(), AAA_large: z.boolean()
+          }).optional()
+        })
+      }),
+      metadata: { group: "color-utillities" },
+      handler: async ({ foreground, background }) => {
+        const result = utils.contrastRatio(foreground, background);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+
+    // --- JWT: decode-only inspection
+    decodeJwt: {
+      urlName: "decode-jwt",
+      title: "Decode JWT",
+      description: "DECODE-ONLY: split a JWT, base64url+JSON decode header/payload, format iat/exp/nbf claims, flag expired (when exp present). NO signature verification, NO secrets — decoded payload is UNTRUSTED (result says unverified:true). Malformed → statusOk:false, never throws.",
+      inputSchema: z.object({ token: z.string().describe("header.payload.signature string") }),
+      outputSchema: z.object({
+        result: z.object({
+          statusOk: z.boolean(),
+          message: z.string().optional(),
+          unverified: z.boolean().optional(),
+          header: z.record(z.string(), z.any()).optional(),
+          payload: z.record(z.string(), z.any()).optional(),
+          signature: z.string().optional(),
+          claimsFormatted: z.record(z.string(), z.any()).optional(),
+          expired: z.boolean().optional()
+        })
+      }),
+      metadata: { group: "jwt-utillities" },
+      handler: async ({ token }) => {
+        const result = utils.decodeJwt(token);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
+
+    // --- FS: permission-gated tree
+    tree: {
+      urlName: "tree",
+      title: "Directory Tree",
+      description: "Permission-gated (r) directory tree, nested and dirs-first sorted, paths relative to root with forward slashes. depth caps recursion (capped dirs flagged truncated), maxEntries caps the walk, excludedDirs skips names, includeFiles/includeSizes control content. Symlinks skipped (no link-escape). Denied Access Error outside grants.",
+      inputSchema: z.object({
+        root: z.string().describe("Directory to enumerate (needs read permission)"),
+        depth: z.number().optional().describe("Max levels (default unlimited)"),
+        includeFiles: z.boolean().optional().describe("Default true"),
+        includeSizes: z.boolean().optional().describe("Add byte sizes to file entries (default false)"),
+        excludedDirs: z.array(z.string()).optional().describe("Directory names to skip"),
+        maxEntries: z.number().optional().describe("Total entry cap (default 1000)")
+      }),
+      outputSchema: z.object({
+        result: z.object({
+          root: z.string(),
+          entries: z.array(z.any()),
+          entryCount: z.number(),
+          truncated: z.boolean(),
+          error: z.string().optional()
+        })
+      }),
+      metadata: { group: "fs-directory-utillities" },
+      handler: async (args) => {
+        const result = await utils.tree(args);
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     }

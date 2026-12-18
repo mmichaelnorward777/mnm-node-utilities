@@ -226,6 +226,129 @@ export default function getStringUtils()   {
         return Buffer.from(unpadded, "base64").toString("utf8");
     }
 
+    /**
+     * RFC 4648 §5 base64url (URL- and filename-safe alphabet `-`/`_`,
+     * NO padding — the JWT convention). Input is read as UTF-8 text (or any
+     * Buffer encoding name).
+     */
+    function base64UrlEncode(str, encoding = "utf8") {
+        return Buffer.from(String(str), encoding).toString("base64url");
+    }
+
+    /**
+     * Strict base64url decode. Rejects the standard-base64 alphabet chars
+     * (`+`, `/`) and impossible lengths; optional trailing padding is accepted
+     * (some encoders emit it) but the alphabet is enforced.
+     */
+    function base64UrlDecode(str) {
+        const raw = String(str);
+        if (!/^[A-Za-z0-9_-]*={0,2}$/.test(raw)) {
+            throw new Error("Invalid base64url input");
+        }
+        const unpadded = raw.replace(/=+$/, "");
+        if (unpadded.length % 4 === 1) {
+            throw new Error("Invalid base64url input");
+        }
+        return Buffer.from(unpadded.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+    }
+
+    /** UTF-8 text → lowercase hex (base16). */
+    function hexEncode(str) {
+        return Buffer.from(String(str), "utf8").toString("hex");
+    }
+
+    /** Strict hex decode (even length, hex digits only) → UTF-8 text. */
+    function hexDecode(str) {
+        const raw = String(str);
+        if (!/^[0-9A-Fa-f]*$/.test(raw) || raw.length % 2 === 1) {
+            throw new Error("Invalid hex input");
+        }
+        return Buffer.from(raw, "hex").toString("utf8");
+    }
+
+    // RFC 4648 §6 base32 alphabet.
+    const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+    /**
+     * UTF-8 text → base32 (RFC 4648). Padding ("=" to the next multiple of 8)
+     * is ON by default; pass { padding: false } for the unpadded variant.
+     */
+    function base32Encode(str, { padding = true } = {}) {
+        const bytes = Buffer.from(String(str), "utf8");
+        let bits = 0;
+        let value = 0;
+        let out = "";
+        for (const byte of bytes) {
+            value = (value << 8) | byte;
+            bits += 8;
+            while (bits >= 5) {
+                out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+                bits -= 5;
+            }
+        }
+        if (bits > 0) {
+            out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+        }
+        if (padding) {
+            while (out.length % 8 !== 0) out += "=";
+        }
+        return out;
+    }
+
+    /**
+     * Strict base32 decode (case-insensitive input, optional padding).
+     * Rejects non-alphabet chars and the impossible group sizes 1/3/6;
+     * non-zero trailing padding bits are tolerated (lenient on the last symbol).
+     */
+    function base32Decode(str) {
+        const stripped = String(str).replace(/=+$/, "");
+        if (!/^[A-Za-z2-7]*$/.test(stripped)) {
+            throw new Error("Invalid base32 input");
+        }
+        const raw = stripped.toUpperCase();
+        if ([1, 3, 6].includes(raw.length % 8)) {
+            throw new Error("Invalid base32 input");
+        }
+        let bits = 0;
+        let value = 0;
+        const bytes = [];
+        for (const ch of raw) {
+            value = (value << 5) | BASE32_ALPHABET.indexOf(ch);
+            bits += 5;
+            if (bits >= 8) {
+                bytes.push((value >>> (bits - 8)) & 0xff);
+                bits -= 8;
+            }
+        }
+        return Buffer.from(bytes).toString("utf8");
+    }
+
+    /**
+     * All regex matches with positions and captures. `flags` must not include
+     * "s" semantics surprises — it is "g" by default; pass e.g. "gi".
+     * Returns { matches: [{ match, index, captures?, groups? }], count };
+     * an invalid pattern reports { matches: [], count: 0, error } (never throws,
+     * same contract as searchInFiles).
+     */
+    function extractRegexAll(str, pattern, flags = "g") {
+        const effectiveFlags = flags.includes("g") ? flags : `${flags}g`;
+        let regex;
+        try {
+            regex = new RegExp(pattern, effectiveFlags);
+        } catch (err) {
+            return { matches: [], count: 0, error: `Invalid regular expression: ${err.message}` };
+        }
+        const text = String(str ?? "");
+        const matches = [];
+        for (const m of text.matchAll(regex)) {
+            const entry = { match: m[0], index: m.index };
+            if (m.length > 1) entry.captures = m.slice(1);
+            if (m.groups) entry.groups = m.groups;
+            matches.push(entry);
+        }
+        return { matches, count: matches.length };
+    }
+
     return {
         toUrl,
         toCapitalize,
@@ -236,7 +359,14 @@ export default function getStringUtils()   {
         parseCsv,
         base64Encode,
         base64Decode,
-        stripHtml
+        stripHtml,
+        base64UrlEncode,
+        base64UrlDecode,
+        hexEncode,
+        hexDecode,
+        base32Encode,
+        base32Decode,
+        extractRegexAll
     }
 
 }

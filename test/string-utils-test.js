@@ -275,4 +275,78 @@ function assertFalse(val, msg = "") {
     if (val) throw new Error(`${msg ? msg + ": " : ""}Expected falsy value but got ${val}`);
 }
 
+runner.describe('Codec: base64url', () => {
+    runner.it('encode uses -/_ alphabet and drops padding', () => {
+        assertEqual(utils.base64UrlEncode("?~"), "P34");
+        assertEqual(utils.base64UrlEncode("subjects?_d"), "c3ViamVjdHM_X2Q");
+    });
+    runner.it('round-trips UTF-8 incl. multi-byte', () => {
+        assertEqual(utils.base64UrlDecode(utils.base64UrlEncode("a?b~c €")), "a?b~c €");
+    });
+    runner.it('decode accepts optional padding, rejects +// and impossible lengths', () => {
+        assertEqual(utils.base64UrlDecode("c3ViamVjdHM_X2Q="), "subjects?_d");
+        let threw = 0;
+        try { utils.base64UrlDecode("ab+d"); } catch { threw += 1; }
+        try { utils.base64UrlDecode("a"); } catch { threw += 1; }
+        assertEqual(threw, 2);
+    });
+});
+
+runner.describe('Codec: hex', () => {
+    runner.it('round-trips UTF-8; known vector', () => {
+        assertEqual(utils.hexEncode("héllo"), "68c3a96c6c6f");
+        assertEqual(utils.hexDecode("68c3a96c6c6f"), "héllo");
+    });
+    runner.it('rejects odd length and non-hex', () => {
+        let threw = 0;
+        try { utils.hexDecode("abc"); } catch { threw += 1; }
+        try { utils.hexDecode("zz"); } catch { threw += 1; }
+        assertEqual(threw, 2);
+    });
+});
+
+runner.describe('Codec: base32', () => {
+    runner.it('RFC 4648 padded vectors', () => {
+        assertEqual(utils.base32Encode("f"), "MY======");
+        assertEqual(utils.base32Encode("fo"), "MZXQ====");
+        assertEqual(utils.base32Encode("foo"), "MZXW6===");
+        assertEqual(utils.base32Encode("foob"), "MZXW6YQ=");
+        assertEqual(utils.base32Encode("fooba"), "MZXW6YTB");
+        assertEqual(utils.base32Encode("foobar"), "MZXW6YTBOI======");
+    });
+    runner.it('unpadded variant + case-insensitive decode + round-trip', () => {
+        assertEqual(utils.base32Encode("foobar", { padding: false }), "MZXW6YTBOI");
+        assertEqual(utils.base32Decode("mzxw6ytboi"), "foobar");
+        assertEqual(utils.base32Decode("MZXW6YTBOI======"), "foobar");
+        assertEqual(utils.base32Decode(utils.base32Encode("€ ✓")), "€ ✓");
+    });
+    runner.it('rejects non-alphabet chars and impossible group sizes', () => {
+        let threw = 0;
+        try { utils.base32Decode("AB1="); } catch { threw += 1; } // '1' illegal
+        try { utils.base32Decode("A"); } catch { threw += 1; }     // %8 === 1
+        try { utils.base32Decode("ABC"); } catch { threw += 1; }    // %8 === 3
+        try { utils.base32Decode("ABCDEF"); } catch { threw += 1; } // %8 === 6
+        assertEqual(threw, 4);
+    });
+});
+
+runner.describe('extractRegexAll', () => {
+    runner.it('match + index + captures + named groups, every occurrence', () => {
+        const r = utils.extractRegexAll("2026-01-02 and 2026-12-31", "(?<y>\\d{4})-(\\d{2})-(\\d{2})");
+        assertEqual(r.count, 2);
+        assertEqual(r.matches[1].index, 15);
+        assertEqual(JSON.stringify(r.matches[0].captures), '["2026","01","02"]');
+        assertEqual(r.matches[0].groups.y, "2026");
+    });
+    runner.it('forces global; honors case-insensitivity', () => {
+        assertEqual(utils.extractRegexAll("Ab AB", "ab", "i").count, 2);
+    });
+    runner.it('zero matches → count 0; invalid pattern → error field, no throw', () => {
+        assertEqual(utils.extractRegexAll("abc", "xyz").count, 0);
+        const bad = utils.extractRegexAll("x", "[");
+        assertEqual(bad.count, 0);
+        assertTrue(typeof bad.error === "string");
+    });
+});
+
 runner.end();
