@@ -22,7 +22,8 @@ const {
     toCamelCase,
     parseCsv,
     base64Encode,
-    base64Decode
+    base64Decode,
+    stripHtml
 } = utils;
 
 runner.describe('String Utils', () => {
@@ -211,6 +212,51 @@ runner.describe('String Utils', () => {
             try { base64Decode(input); } catch { threw = true; }
             assertTrue(threw, `"${input}" must be rejected as invalid base64`);
         }
+    });
+
+    // --- stripHtml (mission #12) ---
+
+    runner.it('stripHtml: keeps text, drops inline tags, block tags → newlines', () => {
+        const out = stripHtml("<p>Hello <b>world</b></p><p>Again</p>");
+        assertEqual(out, "Hello world\n\nAgain");
+    });
+
+    runner.it('stripHtml: drops comments, script/style content, and non-content containers', () => {
+        const html = "<div><script>var x=1;</script><style>p{color:red}</style><!-- note -->Visible</div>";
+        const out = stripHtml(html);
+        assertEqual(out, "Visible");
+    });
+
+    runner.it('stripHtml: list items become bullets', () => {
+        const out = stripHtml("<ul><li>one</li><li>two</li></ul>");
+        assertEqual(out, "- one\n- two");
+    });
+
+    runner.it('stripHtml: decodes numeric + named entities, leaves unknown verbatim', () => {
+        const out = stripHtml("<p>&amp;&lt;&gt;&#65;&#x42;&hellip;&nosuchentity;</p>");
+        assertEqual(out, "&<>AB…&nosuchentity;");
+    });
+
+    runner.it('stripHtml: collapses whitespace and NBSP, trims result', () => {
+        const out = stripHtml("<p>  a&nbsp;&nbsp;b   c  </p>");
+        assertEqual(out, "a b c");
+    });
+
+    runner.it('stripHtml: keeps <title> text, drops the tag', () => {
+        const out = stripHtml("<head><title>My Page</title></head><body>Hi</body>");
+        assertTrue(out.includes("My Page"), out);
+        assertTrue(out.includes("Hi"), out);
+    });
+
+    runner.it('stripHtml: never throws on null/undefined/non-string', () => {
+        assertEqual(stripHtml(null), "");
+        assertEqual(stripHtml(undefined), "");
+        assertEqual(stripHtml(12345), "12345");
+    });
+
+    runner.it('stripHtml: unterminated script consumes the rest (browser-like)', () => {
+        const out = stripHtml("<p>before</p><script>oops no close");
+        assertEqual(out, "before");
     });
 });
 

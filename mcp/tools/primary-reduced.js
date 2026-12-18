@@ -2,8 +2,8 @@
  * PRIMARY REDUCED TOOLSET — the curated default for the MCP server.
  *
  * Selected 2026-12-14 (see current-agenda.md session log), extended 2026-12-16/18,
- * from the full catalog in `secondary-all-tools.js` (152 descriptors + 8 added
- * by the callback registry = 160 total; 148 registrable when unrestricted).
+ * from the full catalog in `secondary-all-tools.js` (153 descriptors + 8 added
+ * by the callback registry = 161 total; 149 registrable when unrestricted).
  *
  * Selection principle: a tool earns a slot ONLY if it
  *   1. does something an agent gets WRONG unaided (deterministic date/TZ/URL
@@ -95,7 +95,10 @@ export const PRIMARY_TOOL_NAMES = [
 
   // --- Semver: range/prerelease precedence is a silent-error zone (2)
   "compare-versions",             // spec §11 prerelease precedence — models get -beta vs release wrong
-  "satisfies-range"               // ^ ~ x-range hyphen union + prerelease tuple rule
+  "satisfies-range",              // ^ ~ x-range hyphen union + prerelease tuple rule
+
+  // --- String: best-effort HTML→text extraction (1)
+  "strip-html"                    // models can't reliably strip markup unaided and fetch-url returns raw HTML by default
 ];
 
 export default PRIMARY_TOOL_NAMES;

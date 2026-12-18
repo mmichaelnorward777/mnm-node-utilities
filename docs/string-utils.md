@@ -120,3 +120,18 @@ Decodes base64 to UTF-8 with **strict validation** — `Buffer.from` silently igno
     *   `string`: the decoded UTF-8 text.
 *   **Throws:**
     *   `Error` (`Invalid base64 input`) on invalid input.
+
+#### 10. `stripHtml(html)`
+
+Best-effort plain-text extraction from HTML markup — **regex-based, explicitly NOT an HTML parser**. A real parser was rejected (2026-12-14) and the zero-dependency rule keeps one out; this closes the "fetched pages are raw markup" gap `fetch-url` opened without a dependency. It is a named module export (`import { stripHtml } from 'mnm-node-utilities/string-utils.js'`) and also returned by the factory, and it powers `fetchUrl`'s `extractText` option.
+
+Behavior: comments and non-content containers (`script`, `style`, `noscript`, `template`, `svg`, `math` — content included) are dropped; `<title>` text is kept; `<br>` and block-level open/close tags become line breaks; `<li>` opens a `- ` bullet (nesting depth not tracked); table cells are space-separated; numeric entities (decimal + hex) and ~50 common named entities decode (unknown entities stay verbatim); whitespace runs collapse, so `<pre>` formatting is **not** preserved.
+
+Documented regex limitations (best-effort by design): a `>` inside an attribute value swallows text up to that bracket; malformed markup degrades to "whatever remains after stripping", never a throw. Unterminated comments/scripts consume the rest of the input (browser-like).
+
+*   **Arguments:**
+    *   `html` (`string`): HTML source (UTF-8). `null`/`undefined` ? `""`.
+*   **Returns:**
+    *   `string`: The extracted plain text (whitespace normalized).
+*   **Throws:**
+    *   None.

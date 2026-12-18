@@ -1,6 +1,6 @@
 /**
- * The COMPLETE MCP tool-descriptor catalog for mnm-node-utilities (152 descriptors;
- * the callback registry adds 8 more at runtime → 160 total names, 148 registrable
+ * The COMPLETE MCP tool-descriptor catalog for mnm-node-utilities (153 descriptors;
+ * the callback registry adds 8 more at runtime → 161 total names, 149 registrable
  * — the 12 isSync variants ship as library calls per the host contract).
  *
  * Relocated here from the repository root (`tools.js`) on 2026-12-14 so the MCP
@@ -2425,17 +2425,36 @@ export default function getMcpTools(z, utils) {
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     },
+    stripHtml: {
+      urlName: "strip-html",
+      title: "Strip HTML (Best-Effort Text Extraction)",
+      description: "Extracts plain text from HTML markup: drops comments and script/style/noscript/template/svg/math content, keeps <title>, block tags become line breaks, <li> open '- ' bullets, table cells space-separate, numeric + ~50 common named entities decode (unknown entities stay verbatim). Regex-based — explicitly NOT an HTML parser; unusual markup may extract imperfectly (documented). Never throws.",
+      inputSchema: z.object({
+        html: z.string().describe("HTML source (UTF-8 string)")
+      }),
+      outputSchema: z.object({
+        result: z.string().describe("Extracted plain text (whitespace normalized)")
+      }),
+      metadata : {
+        group : "string-utillities",
+      },
+      handler: async ({ html }) => {
+        const result = utils.stripHtml(html);
+        return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
+      }
+    },
     fetchUrl: {
       urlName: "fetch-url",
       title: "Fetch URL (Gated)",
-      description: "Fail-closed HTTP GET/HEAD: host must match the server's networkAllowedHosts allowlist; scheme http(s) only; resolved addresses checked against private/loopback/link-local ranges (SSRF); redirects re-validated per hop; streamed body capped at maxBytes. Text bodies only (binary content discarded with a note). DNS-rebinding caveat documented.",
+      description: "Fail-closed HTTP GET/HEAD: host must match the server's networkAllowedHosts allowlist; scheme http(s) only; resolved addresses checked against private/loopback/link-local ranges (SSRF); redirects re-validated per hop; streamed body capped at maxBytes. Text bodies only (binary content discarded with a note). extractText:true swaps an HTML body for strip-html's best-effort text (non-HTML bodies returned as-is). DNS-rebinding caveat documented.",
       inputSchema: z.object({
         url: z.string().describe("Absolute http(s) URL"),
         method: z.enum(["GET", "HEAD"]).optional().default("GET").describe("GET or HEAD only"),
         headers: z.record(z.string()).optional().describe("Optional request headers"),
         timeoutMs: z.number().optional().default(15000).describe("Overall timeout (default 15000)"),
         maxBytes: z.number().optional().default(5000000).describe("Response body cap (default 5,000,000)"),
-        maxRedirects: z.number().optional().default(5).describe("Redirect hop cap (default 5)")
+        maxRedirects: z.number().optional().default(5).describe("Redirect hop cap (default 5)"),
+        extractText: z.boolean().optional().default(false).describe("For text/html and application/xhtml+xml responses: replace body with extracted plain text (regex best-effort, NOT a parser). Other content-types return the body as-is with extracted:false.")
       }),
       outputSchema: z.object({
         result: z.object({
@@ -2449,14 +2468,15 @@ export default function getMcpTools(z, utils) {
           bytes: z.number(),
           truncated: z.boolean(),
           finalUrl: z.string(),
-          message: z.string().optional()
+          message: z.string().optional(),
+          extracted: z.boolean().optional().describe("Only with extractText:true — true when HTML was extracted, false when the content-type was not HTML")
         })
       }),
       metadata : {
         group : "network-utillities",
       },
-      handler: async ({ url, method, headers, timeoutMs, maxBytes, maxRedirects }) => {
-        const result = await utils.fetchUrl({ url, method, headers: headers ?? {}, timeoutMs, maxBytes, maxRedirects });
+      handler: async ({ url, method, headers, timeoutMs, maxBytes, maxRedirects, extractText }) => {
+        const result = await utils.fetchUrl({ url, method, headers: headers ?? {}, timeoutMs, maxBytes, maxRedirects, extractText });
         return { content: [{ type: "text", text: JSON.stringify({ result }) }] };
       }
     },

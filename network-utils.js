@@ -1,5 +1,6 @@
 import * as dns from "dns";
 import * as net from "net";
+import { stripHtml } from "./string-utils.js";
 
 /**
  * Gated network access (zero-dependency, global `fetch`).
@@ -30,6 +31,13 @@ import * as net from "net";
  * resolution with a private one (TOCTOU). The pre-resolution check narrows the
  * window but does not close it — closing it requires pinning the connection to
  * the resolved IP (a custom dispatcher/agent). Only allow hosts you trust.
+ *
+ * extractText: true (mission #12, 2026-12-18) — for text/html and
+ * application/xhtml+xml responses the body is replaced with stripHtml()'s
+ * best-effort plain-text extraction (regex-based, explicitly NOT an HTML
+ * parser — see docs/string-utils.md). Non-HTML text bodies come back as-is
+ * with `extracted: false` and a note. The raw markup is never returned
+ * alongside the extracted text.
  */
 export default function getNetworkUtils({ networkAllowedHosts } = {}) {
 
@@ -136,7 +144,12 @@ export default function getNetworkUtils({ networkAllowedHosts } = {}) {
             /xml$/i.test(contentType);
     }
 
-    function buildFinal(response, body, currentUrl, bytes, truncated, redirectNoLocation, contentType) {
+    // HTML content-types eligible for extractText (mission #12)
+    function isHtmlContentType(contentType) {
+        return /text\/html|application\/xhtml\+xml/i.test(contentType);
+    }
+
+    function buildFinal(response, body, currentUrl, bytes, truncated, redirectNoLocation, contentType, extra = {}) {
         return {
             ok: response.ok,
             status: response.status,
@@ -149,6 +162,7 @@ export default function getNetworkUtils({ networkAllowedHosts } = {}) {
             truncated,
             finalUrl: currentUrl.toString(),
             ...(redirectNoLocation ? { message: "Redirect response without a Location header; returned as-is." } : {}),
+            ...extra,
         };
     }
 
@@ -159,6 +173,7 @@ export default function getNetworkUtils({ networkAllowedHosts } = {}) {
         timeoutMs = DEFAULT_TIMEOUT_MS,
         maxBytes = DEFAULT_MAX_BYTES,
         maxRedirects = DEFAULT_MAX_REDIRECTS,
+        extractText = false,
     } = {}) {
 
         const httpMethod = String(method || "GET").toUpperCase();
@@ -274,6 +289,20 @@ export default function getNetworkUtils({ networkAllowedHosts } = {}) {
                     total += value.length;
                 }
                 const body = Buffer.concat(chunks).toString("utf8");
+
+                // extractText (mission #12): HTML responses replace the body with
+                // stripHtml()'s best-effort plain-text extraction. Non-HTML text
+                // responses are untouched but flagged extracted:false with a note.
+                if (extractText === true) {
+                    if (isHtmlContentType(contentType)) {
+                        return buildFinal(response, stripHtml(body), current, total, truncated, false, contentType, { extracted: true });
+                    }
+                    return buildFinal(response, body, current, total, truncated, false, contentType, {
+                        extracted: false,
+                        message: `extractText was requested but content-type '${contentType}' is not HTML; body returned as-is.`
+                    });
+                }
+
                 return buildFinal(response, body, current, total, truncated, false, contentType);
             }
         } finally {

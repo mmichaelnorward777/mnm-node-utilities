@@ -9,7 +9,7 @@
  *   2. tools/list metadata (outputSchema publication, _meta.group, isSync skips)
  *   3. primary-set tool calls incl. append/search-truncation/hash known vector/
  *      git read-only allow+block, permission-denied read-file
- *   4. --toolset all: 148 registered, callback registry lifecycle
+ *   4. --toolset all: 149 registered, callback registry lifecycle
  *      (register → list → get-status → clear), date-time-object content, base64
  *   5. MNM_TOOLSET env var
  *   6. custom toolset JSON file (bare array of urlNames)
@@ -20,7 +20,10 @@
  *      server survives)
  *  10. toolset failure modes: unknown value / unknown urlName → exit 1
  *  11. fetch-url host gating over the wire (loopback allow/deny/redirect-escape)
- *  12. graceful shutdown on SIGINT (POSIX only — Windows cannot deliver it)
+ *  12. transport streamable-http + bearer auth (boot fails closed without a token;
+ *      401 without/with-wrong token; real SDK StreamableHTTP client connects,
+ *      lists primary, calls a tool) — mission 2h
+ *  13. graceful shutdown on SIGINT (POSIX only — Windows cannot deliver it)
  *
  * Run:  npm test   (from the mcp/ folder)
  */
@@ -34,6 +37,7 @@ import { writeFileSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { PRIMARY_TOOL_NAMES } from "../tools/primary-reduced.js";
 
 const SERVER_PATH = fileURLToPath(new URL("../server.js", import.meta.url));
@@ -236,6 +240,11 @@ async function main() {
     ok(satBad.isError !== true && satBad.structuredContent?.result?.statusOk === false,
       "satisfies-range returns statusOk:false (not isError) for a malformed range", textOf(satBad));
 
+    // 4f. mission #12 strip-html, now in the primary set, over the wire
+    const strip = await client.callTool({ name: "strip-html", arguments: { html: "<p>Hi <b>there</b></p><script>x</script><!--c-->&amp;" } });
+    ok(strip.structuredContent?.result === "Hi there\n&",
+      "strip-html extracts text (markup/script/comment dropped, entity decoded)", JSON.stringify(strip.structuredContent));
+
     // 4b. new-capability calls over the wire
     try {
       writeScratch();
@@ -279,7 +288,7 @@ async function main() {
     const { tools } = await client.listTools();
     const names = new Set(tools.map((t) => t.name));
     console.log(`[tools/list] ${tools.length} tools registered (--toolset all)`);
-    ok(tools.length === 148, "all: 148 async tools registered", `got ${tools.length}`);
+    ok(tools.length === 149, "all: 149 async tools registered", `got ${tools.length}`);
     ok(names.has("register-callback") && names.has("clear-callback-registry"), "all: registry tools present");
     ok(names.has("to-capitalize") && names.has("mime-types"), "all: dropped-by-primary tools present");
     ok(names.has("spawn-on-child-process"), "all: demoted spawn-on-child-process still opt-in registrable");
@@ -442,6 +451,10 @@ async function main() {
   console.log("\n[fetch-url gating]");
   const gateServer = http.createServer((req, res) => {
     if (req.url === "/ok") { res.writeHead(200, { "content-type": "text/plain" }); res.end("gated-ok"); }
+    else if (req.url === "/page") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end("<html><head><title>P</title><style>b{}</style></head><body><h1>Heading</h1><p>Body &amp; text</p><script>bad()</script></body></html>");
+    }
     else if (req.url === "/escape") { res.writeHead(302, { location: "http://127.0.0.1:9/escaped" }); res.end(); }
     else { res.writeHead(404); res.end("nope"); }
   });
@@ -451,6 +464,12 @@ async function main() {
     await withServer({ args: ["--allowed-paths", allowedPathsJson, "--toolset", "all", "--allowed-hosts", JSON.stringify(["127.0.0.1"])] }, async (client) => {
       const res = await client.callTool({ name: "fetch-url", arguments: { url: `http://127.0.0.1:${gatePort}/ok` } });
       ok(res.structuredContent?.result?.body === "gated-ok", "fetch-url allows an allowlisted loopback host", textOf(res).slice(0, 150));
+
+      // extractText over the wire (mission #12): HTML body → extracted text
+      const page = await client.callTool({ name: "fetch-url", arguments: { url: `http://127.0.0.1:${gatePort}/page`, extractText: true } });
+      const pr = page.structuredContent?.result ?? {};
+      ok(pr.extracted === true && pr.body === "P\n\nHeading\n\nBody & text",
+        "fetch-url extractText:true returns extracted HTML text", JSON.stringify(pr).slice(0, 200));
     });
 
     await withServer({ args: ["--allowed-paths", allowedPathsJson, "--toolset", "all"] }, async (client) => {
@@ -484,6 +503,71 @@ async function main() {
     gateServer.closeAllConnections();
     await new Promise((r) => gateServer.close(r));
   }
+
+  // ---- transport: streamable-http + bearer auth (mission 2h) -----------------
+  console.log("\n[transport: streamable-http + bearer]");
+  // boot fails closed without a bearer token
+  const httpNoToken = spawnSync(process.execPath,
+    [SERVER_PATH, "--allowed-paths", allowedPathsJson, "--transport", "streamable-http"],
+    { encoding: "utf8", env: cleanSpawnEnv() });
+  ok(httpNoToken.status === 1 && (httpNoToken.stderr || "").includes("bearer token"),
+    "streamable-http without a bearer token exits 1", httpNoToken.stderr.slice(0, 200));
+
+  // unknown transport value fails closed
+  const bogusTransport = spawnSync(process.execPath,
+    [SERVER_PATH, "--allowed-paths", allowedPathsJson, "--transport", "carrier-pigeon"],
+    { encoding: "utf8" });
+  ok(bogusTransport.status === 1 && (bogusTransport.stderr || "").includes("Unknown transport"),
+    "unknown --transport value exits 1", bogusTransport.stderr.slice(0, 200));
+
+  // happy path: ephemeral loopback server, bearer enforced, real SDK client
+  const HTTPTOK = `smoke-${process.pid}-tok`;
+  await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath,
+      [SERVER_PATH, "--allowed-paths", allowedPathsJson, "--toolset", "primary",
+        "--transport", "streamable-http", "--http-port", "0", "--bearer-token", HTTPTOK],
+      { cwd: fileURLToPath(new URL("..", import.meta.url)), env: cleanSpawnEnv(), stdio: ["pipe", "ignore", "pipe"] });
+    let port = null;
+    let settled = false;
+    const failFast = (msg) => { if (!settled) { settled = true; child.kill("SIGKILL"); reject(new Error(msg)); } };
+    const timer = setTimeout(() => failFast("http server never bound"), 20000);
+    child.stderr.on("data", (d) => {
+      const m = /LISTENING (\S+) (\d+)/.exec(String(d));
+      if (m && !port) {
+        port = Number(m[2]);
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        void (async () => {
+          try {
+            const url = `http://127.0.0.1:${port}/`;
+            const initBody = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } } });
+            const noAuth = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: initBody });
+            ok(noAuth.status === 401, "HTTP request without a bearer token → 401", `got ${noAuth.status}`);
+            const wrongAuth = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer nope" }, body: initBody });
+            ok(wrongAuth.status === 401, "HTTP request with a wrong bearer token → 401", `got ${wrongAuth.status}`);
+
+            const transport = new StreamableHTTPClientTransport(new URL(url), {
+              requestInit: { headers: { authorization: `Bearer ${HTTPTOK}` } },
+            });
+            const client = new Client({ name: "smoke-http-client", version: "1.0.0" });
+            await client.connect(transport);
+            const { tools } = await client.listTools();
+            ok(tools.length === PRIMARY_TOOL_NAMES.length, "HTTP client lists the curated primary set over the wire", `got ${tools.length}`);
+            const stripRes = await client.callTool({ name: "strip-html", arguments: { html: "<p>x <b>y</b></p>" } });
+            ok(stripRes.structuredContent?.result === "x y", "HTTP client calls strip-html over the wire", JSON.stringify(stripRes.structuredContent));
+            await client.close();
+          } catch (err) {
+            ok(false, `HTTP happy-path client flow threw: ${err && err.message}`);
+          } finally {
+            child.kill("SIGINT");
+            resolve();
+          }
+        })();
+      }
+    });
+    child.on("exit", () => { clearTimeout(timer); if (!settled) failFast("http server exited before binding"); });
+  });
 
   // ---- graceful shutdown (SIGINT; POSIX only — Windows can't deliver it) ----
   if (process.platform === "win32") {

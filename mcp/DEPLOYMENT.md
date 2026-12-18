@@ -60,8 +60,13 @@ Notes:
 * `-v ... :ro` OS-mounts read-only *and* the library grant is `r` — belt and
   braces; never rely on only one layer.
 * stdio over `docker run -i` is fine for an MCP client that can spawn the
-  process; there is no HTTP transport in this build (queued as mission 2h in
-  `current-agenda.md` if remote/shared deployment is ever needed).
+  process. For remote/shared deployment there is also a **Streamable HTTP**
+  transport (`--transport streamable-http`, `--http-host`/`--http-port`, bound to
+  **loopback by default**) with **fail-closed bearer auth** — a
+  `--bearer-token`/`MNM_BEARER_TOKEN` is mandatory and there is no
+  unauthenticated mode. Treat it as a guardrail, not encryption: terminate TLS at
+  a reverse proxy, keep the container network namespace/`--network` policy as the
+  real boundary, and grant it only the mounts it needs. (Mission 2h, shipped.)
 
 ## 2. systemd service example
 

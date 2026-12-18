@@ -3,8 +3,8 @@
 A self-contained [Model Context Protocol](https://modelcontextprotocol.io) server
 (stdio transport) that exposes the [`mnm-node-utilities`](../README.md) utility
 library to any MCP client (Claude Desktop, IDE extensions, the MCP
-Inspector, …) — by default through a curated 48-tool surface sized for agent
-context budgets, with the full 148-tool catalog one flag away.
+Inspector, …) — by default through a curated 49-tool surface sized for agent
+context budgets, with the full 149-tool catalog one flag away.
 
 **Docs map**
 
@@ -162,9 +162,40 @@ granted an IP literal or `localhost`); body streamed with `maxBytes` cap and
 `timeoutMs`. The DNS-rebinding caveat and full semantics:
 [`docs/network-utils.md`](../docs/network-utils.md).
 
+## Transport — stdio (default) or Streamable HTTP
+
+By default the server speaks MCP over **stdio** (the usual way an MCP host spawns
+it). For **remote / shared deployment** you can instead serve the MCP **Streamable
+HTTP** transport (SSE + JSON) over Node's built-in `http`:
+
+```bash
+node server.js --config ./mcp-allowed-paths.json \
+               --transport streamable-http \
+               --http-host 127.0.0.1 --http-port 3000 \
+               --bearer-token "$(openssl rand -hex 24)"
+```
+
+| Flag | Env | Default | Meaning |
+|---|---|---|---|
+| `--transport stdio\|streamable-http` | `MNM_TRANSPORT` | `stdio` | Wire transport. |
+| `--http-host <host>` | `MNM_HTTP_HOST` | `127.0.0.1` | Bind address — **loopback by default**; a non-loopback host logs a network-exposure warning. |
+| `--http-port <port>` | `MNM_HTTP_PORT` | `3000` | Port; `0` = ephemeral (the chosen port is logged on a `LISTENING <host> <port>` line). |
+| `--bearer-token <token>` | `MNM_BEARER_TOKEN` | — | **Required for `streamable-http`.** |
+
+**Auth is fail-closed.** `streamable-http` refuses to boot without a bearer
+token (`MNM_BEARER_TOKEN` or `--bearer-token`), and there is **no unauthenticated
+HTTP mode**: every request must carry `Authorization: Bearer <token>` (compared
+in constant time). Each `initialize` opens its own session; SIGINT/SIGTERM drain
+all sessions and close the listener (exit 0).
+
+> ⚠️ Bearer-over-plain-HTTP is a **guardrail, not encryption** — put TLS in front
+> of it (reverse proxy) and treat OS-level isolation as the real security
+> boundary, exactly as in [DEPLOYMENT.md](DEPLOYMENT.md). A token on the command
+> line is visible in the process list; prefer `MNM_BEARER_TOKEN`.
+
 ## Toolsets — which tools get registered
 
-Not every deployment needs all 148 tools; 148 tool schemas cost an MCP client
+Not every deployment needs all 149 tools; 149 tool schemas cost an MCP client
 ~23,000 tokens of context per conversation. The server therefore defaults to a
 **curated reduced set** and lets you select the full catalog or a custom list,
 using the same argument/env pattern as the allowed-paths config:
@@ -174,7 +205,7 @@ using the same argument/env pattern as the allowed-paths config:
 | `--toolset <name\|path>` | `primary` (default), `all`, or path to a JSON file of `urlName`s |
 | `MNM_TOOLSET` | same values (CLI arg wins) |
 
-- **`primary` (default)** — the 48-tool curated set in
+- **`primary` (default)** — the 49-tool curated set in
   [`tools/primary-reduced.js`](tools/primary-reduced.js): permission-gated
   file system (incl. `append-file`, `search-in-files`, `find-files-by-pattern`),
   sandboxed exec, entropy (`generate-uuid`), deterministic date/timezone math
@@ -185,7 +216,7 @@ using the same argument/env pattern as the allowed-paths config:
   factory over MCP — demoted 2026-12-16), and `fetch-url` (needs operator
   host grants) are **not registered by default** — roughly 70% less client
   context, no loss of agent-critical capability.
-- **`all`** — the entire catalog (148 async tools; the 12 `isSync` variants
+- **`all`** — the entire catalog (149 async tools; the 12 `isSync` variants
   are always skipped per the host contract), including the callback/registry
   tools. Note `register-callback` accepts arbitrary function code — expose it
   only in trusted deployments.
@@ -205,7 +236,7 @@ Tool selection happens in the server's registration loop only — `tools.js`'s
 successor, the full catalog, is untouched:
 
 ```
-mcp/tools/secondary-all-tools.js   the complete 152-descriptor catalog
+mcp/tools/secondary-all-tools.js   the complete 153-descriptor catalog
                                    (moved from the repo root `tools.js`;
                                    root `index.js` still re-exports it as
                                    `getMcpTools` for external hosts)
@@ -216,7 +247,7 @@ mcp/tools/primary-reduced.js       the curated default list (edit this to
 ## Behavior notes
 
 - **Registered tools:** depends on the [toolset](#toolsets--which-tools-get-registered) —
-  **48** by default (`primary`), **148** with `all` (160 total names: 152
+  **49** by default (`primary`), **149** with `all` (161 total names: 153
   catalog descriptors + 8 added by the callback registry). The 12
   `isSync: true` variants (e.g. `readdir-sync`, `read-file-sync`) are always
   skipped during registration per the documented host contract — each has an
@@ -243,8 +274,8 @@ mcp/
 ├── package.json     owns @modelcontextprotocol/sdk + zod (NOT the repo root)
 ├── server.js        transport + registration + configuration only
 ├── tools/
-│   ├── secondary-all-tools.js   full 152-descriptor catalog (moved from root tools.js)
-│   └── primary-reduced.js       curated default list of 48 urlNames
+│   ├── secondary-all-tools.js   full 153-descriptor catalog (moved from root tools.js)
+│   └── primary-reduced.js       curated default list of 49 urlNames
 ├── TOOLS.md                     per-tool reference + toolset/custom-set usage
 ├── Dockerfile                   hardened non-root container image (see DEPLOYMENT.md)
 ├── DEPLOYMENT.md                container/systemd posture + honest threat model
@@ -260,18 +291,19 @@ npm test
 ```
 
 Spawns `server.js` over stdio across toolset modes and config channels and
-asserts (99 checks): default registration equals the curated primary set
-exactly (48); `--toolset all` registers 148 with the callback registry
+asserts (101 checks): default registration equals the curated primary set
+exactly (49); `--toolset all` registers 149 with the callback registry
 lifecycle (register → list → status → clear); `MNM_TOOLSET` env and a custom
 toolset JSON file are honored; unknown toolset values/names fail closed;
 oversized `tools/call` argument structures are rejected (InvalidParams)
 without killing the server; `fetch-url` gating against a loopback test server
 (allowlisted host passes, no-config denies, `--allowed-hosts` and config
 `networkAllowedHosts` echo grants, a redirect escaping the allowlist is
-rejected per hop); permission checks inside/outside the allowed set; a
-permission-denied `read-file` call; the `url-to-query-string-object`
-object/null shapes; primary-wire checks for the stats/data, DST-safe
-date/cron, and semver compare/satisfies tools; `--allowed-paths`, `--config`,
+rejected per hop, `extractText:true` returns extracted HTML text); permission
+checks inside/outside the allowed set; a permission-denied `read-file` call;
+the `url-to-query-string-object` object/null shapes; primary-wire checks for
+the stats/data, DST-safe date/cron, semver compare/satisfies, and `strip-html`
+tools; `--allowed-paths`, `--config`,
 and `MNM_CONFIG` permission echoing; and missing/malformed config files exiting
 with errors. Graceful shutdown (SIGINT → exit 0) is asserted in the CI ubuntu
 job — external signals are not deliverable to the spawned server on Windows, so

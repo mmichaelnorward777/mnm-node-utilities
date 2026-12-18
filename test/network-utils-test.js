@@ -39,6 +39,13 @@ function startTestServer() {
             } else if (req.url === "/binary") {
                 res.writeHead(200, { "content-type": "application/octet-stream" });
                 res.end(Buffer.from([0x00, 0x01, 0x02, 0x03]));
+            } else if (req.url === "/html") {
+                res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+                res.end('<!DOCTYPE html><html><head><title>Doc &amp; Title</title>' +
+                    '<style>body{color:red}</style></head><body>' +
+                    "<script>var x = '<b>evil</b>';</script>" +
+                    "<h1>Headline</h1><p>Hello <b>world</b> &amp; friends &#8212; café &#x263A;</p>" +
+                    "<ul><li>one</li><li>two</li></ul><!-- done --></body></html>");
             } else if (req.url.startsWith("/echo-ua")) {
                 res.writeHead(200, { "content-type": "application/json" });
                 res.end(JSON.stringify({ ua: req.headers["user-agent"] || null }));
@@ -232,6 +239,41 @@ runner.describe('Network Utils (fetch-url, loopback)', () => {
             assertEqual(json.ua, "mnm-test");
             const head = await utils.fetchUrl({ url: `http://127.0.0.1:${port}/text`, method: "HEAD" });
             assertTrue(head.status === 200 && head.body === null, JSON.stringify(head));
+        });
+    });
+
+    // ---------- extractText (mission #12) ----------
+
+    runner.it('extractText swaps an HTML body for extracted plain text', async () => {
+        await runWithServer(["127.0.0.1"], async (utils, port) => {
+            const res = await utils.fetchUrl({ url: `http://127.0.0.1:${port}/html`, extractText: true });
+            assertTrue(res.ok === true, JSON.stringify(res));
+            assertEqual(res.extracted, true);
+            // markup gone, content kept
+            assertTrue(!res.body.includes("<h1") && !res.body.includes("script"), "tags/script must be stripped: " + res.body);
+            assertTrue(!res.body.includes("color:red") && !res.body.includes("evil"), "style/script content must be dropped: " + res.body);
+            assertTrue(res.body.includes("Headline"), "heading text kept: " + res.body);
+            assertTrue(res.body.includes("Hello world & friends — café ☺"), "entities decoded: " + res.body);
+            assertTrue(res.body.includes("- one") && res.body.includes("- two"), "list bullets: " + res.body);
+            assertTrue(res.body.includes("Doc & Title"), "title kept: " + res.body);
+            assertTrue(!res.body.includes("done"), "comment dropped: " + res.body);
+        });
+    });
+
+    runner.it('extractText on a non-HTML body is returned as-is with extracted:false', async () => {
+        await runWithServer(["127.0.0.1"], async (utils, port) => {
+            const res = await utils.fetchUrl({ url: `http://127.0.0.1:${port}/text`, extractText: true });
+            assertEqual(res.body, "hello loopback");
+            assertEqual(res.extracted, false);
+            assertTrue((res.message || "").includes("not HTML"), "note explains the no-op: " + (res.message || ""));
+        });
+    });
+
+    runner.it('without extractText an HTML body is returned raw (back-compat)', async () => {
+        await runWithServer(["127.0.0.1"], async (utils, port) => {
+            const res = await utils.fetchUrl({ url: `http://127.0.0.1:${port}/html` });
+            assertTrue(res.body.includes("<h1>Headline</h1>"), "raw markup by default: " + res.body.slice(0, 60));
+            assertTrue(res.extracted === undefined, "extracted must be absent without the option");
         });
     });
 });

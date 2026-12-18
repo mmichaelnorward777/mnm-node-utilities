@@ -4,7 +4,7 @@ This module provides a set of tools for use with the Model Context Protocol (MCP
 
 ## Overview
 
-The MCP Tools module exposes **154 unique utility functions** organized into categories (2026-12-16: hash, gated network fetch, read-only git, and fs search/glob/append added; `create-json-file-object` dropped — non-serializable over MCP. 2026-12-17: **stats-utils** (statistics/percentile/linear-regression/moving-average/shannon-entropy/histogram-bins/bucket-time-series) and **data-utils** (group-by/count-by/aggregate/join/unique-by/partition/chunk/flatten/pick/omit/rename-keys/compact) added — full argument-level detail in [`docs/stats-utils.md`](stats-utils.md) and [`docs/data-utils.md`](data-utils.md). 2026-12-18: **date arithmetic & cron** added — add-subtract-date/dates-between/add-business-days/start-of-week/end-of-week/start-of-month/end-of-month/parse-cron/next-runs, detail in [`docs/date-utils.md`](date-utils.md). 2026-12-18: **semver-utils** added — parse-version/compare-versions/satisfies-range/coerce-version/increment-version, detail in [`docs/semver-utils.md`](semver-utils.md)):
+The MCP Tools module exposes **155 unique utility functions** organized into categories (2026-12-16: hash, gated network fetch, read-only git, and fs search/glob/append added; `create-json-file-object` dropped — non-serializable over MCP. 2026-12-17: **stats-utils** (statistics/percentile/linear-regression/moving-average/shannon-entropy/histogram-bins/bucket-time-series) and **data-utils** (group-by/count-by/aggregate/join/unique-by/partition/chunk/flatten/pick/omit/rename-keys/compact) added — full argument-level detail in [`docs/stats-utils.md`](stats-utils.md) and [`docs/data-utils.md`](data-utils.md). 2026-12-18: **date arithmetic & cron** added — add-subtract-date/dates-between/add-business-days/start-of-week/end-of-week/start-of-month/end-of-month/parse-cron/next-runs, detail in [`docs/date-utils.md`](date-utils.md). 2026-12-18: **semver-utils** added — parse-version/compare-versions/satisfies-range/coerce-version/increment-version, detail in [`docs/semver-utils.md`](semver-utils.md). 2026-12-18: **strip-html** added (best-effort HTML→text, regex not a parser) and `fetch-url` gained `extractText` — detail in [`docs/string-utils.md`](string-utils.md)):
 
 | Category | Count | Description |
 |----------|-------|-------------|
@@ -14,7 +14,7 @@ The MCP Tools module exposes **154 unique utility functions** organized into cat
 | JSON Utils | 1 | `parse-validated-json` (the `createJsonFileObject` factory stays library-only — methods don't cross the MCP wire) |
 | Node Utils | 3 | Node.js process management and secure command execution |
 | Objects/Array Utils | 12 | Object manipulation, sorting, comparison, and filtering |
-| String Utils | 9 | String formatting, case conversion, CSV parsing, base64 |
+| String Utils | 10 | String formatting, case conversion, CSV parsing, base64, and `strip-html` (best-effort HTML→text) |
 | URL Utils | 8 | URL parsing, construction, and query string manipulation |
 | Hash Utils | 2 | `hash-string` / `hash-file` (allowlisted algorithms, streaming) |
 | Network Utils | 1 | `fetch-url` — fail-closed host allowlist + SSRF controls (opt-in only) |
@@ -66,6 +66,11 @@ tool-by-tool usage guide organized by what actually gets registered is in
 (with the honest guardrail-vs-boundary framing) in
 [`mcp/DEPLOYMENT.md`](../mcp/DEPLOYMENT.md). The server caps tool-input size
 (`maxToolInputElements: 1000`) and shuts down gracefully on SIGINT/SIGTERM.
+Transport is selectable: **stdio** (default) or the MCP **Streamable HTTP**
+transport (`--transport streamable-http`, `--http-host`/`--http-port`, loopback
+by default) with **fail-closed bearer auth** — a token (`--bearer-token`/
+`MNM_BEARER_TOKEN`) is required and there is no unauthenticated HTTP mode
+(detail in [`mcp/README.md`](../mcp/README.md)).
 Every registered tool also publishes standard MCP `annotations`
 (`readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint`) so clients
 can auto-allow read-only tools and prompt on mutating/code-executing ones; the
@@ -1277,6 +1282,15 @@ Decodes base64 with strict validation (illegal characters, mid-string padding, i
   - `str` (`string`): base64 input
 - **Returns:** `string` - Decoded UTF-8 text
 
+### 10. `stripHtml`
+
+Best-effort plain-text extraction from HTML markup: drops comments and script/style/noscript/template/svg/math content, keeps `<title>`, turns block tags into line breaks, opens `<li>` bullets, space-separates table cells, decodes numeric + ~50 common named entities (unknown entities stay verbatim), and normalizes whitespace. Regex-based — explicitly NOT an HTML parser (a real parser was rejected; this closes the raw-HTML gap `fetch-url` opened without a dependency). Never throws. Detail in [`string-utils.md`](string-utils.md).
+
+- **Tool Name:** `strip-html`
+- **Arguments:**
+  - `html` (`string`): HTML source (UTF-8)
+- **Returns:** `string` - Extracted plain text (whitespace normalized)
+
 ---
 
 ## Hash Utils
@@ -1319,7 +1333,8 @@ Fail-closed HTTP GET/HEAD gated by `networkAllowedHosts` (exact / `*.wildcard` /
   - `timeoutMs` (`number`, optional): default `15000`
   - `maxBytes` (`number`, optional): default `5000000`
   - `maxRedirects` (`number`, optional): default `5`
-- **Returns:** `Object` - `{ ok, status, statusText, headers, contentType, body, binary, bytes, truncated, finalUrl, message? }`
+  - `extractText` (`boolean`, optional): default `false` — for `text/html` / `application/xhtml+xml` responses, replace the body with `strip-html`'s extracted plain text (`extracted: true`); other content-types are returned as-is with `extracted: false` and a note.
+- **Returns:** `Object` - `{ ok, status, statusText, headers, contentType, body, binary, bytes, truncated, finalUrl, message?, extracted? }`
 
 ---
 

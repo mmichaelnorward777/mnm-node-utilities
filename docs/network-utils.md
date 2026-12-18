@@ -27,7 +27,7 @@ npm run test-network-utils
 
 ### API Reference
 
-#### 1. `fetchUrl({ url, method, headers, timeoutMs, maxBytes, maxRedirects })`
+#### 1. `fetchUrl({ url, method, headers, timeoutMs, maxBytes, maxRedirects, extractText })`
 
 Fail-closed HTTP fetch.
 
@@ -38,9 +38,10 @@ Fail-closed HTTP fetch.
     *   `timeoutMs` (`number`, optional): overall deadline (default `15000`).
     *   `maxBytes` (`number`, optional): streamed body cap (default `5,000,000`); overflow truncates and sets `truncated: true`.
     *   `maxRedirects` (`number`, optional): hop cap (default `5`).
+    *   `extractText` (`boolean`, optional): default `false`. For `text/html` / `application/xhtml+xml` responses, the body is replaced with `stripHtml`'s best-effort plain-text extraction (`extracted: true`); non-HTML text bodies are returned unchanged with `extracted: false` and a `message`. (Mission #12 — closes the raw-HTML gap without an HTML-parser dependency.)
 *   **Returns:**
-    *   `Promise<{ ok, status, statusText, headers, contentType, body, binary, bytes, truncated, finalUrl, message? }>`
-        *   `body` is the UTF-8 text (or `null` for `HEAD`/no body/**non-text** responses — binary bodies are discarded with a `message`, since a text-returning tool has no honest way to hand back bytes).
+    *   `Promise<{ ok, status, statusText, headers, contentType, body, binary, bytes, truncated, finalUrl, message?, extracted? }>`
+        *   `body` is the UTF-8 text (or `null` for `HEAD`/no body/**non-text** responses — binary bodies are discarded with a `message`, since a text-returning tool has no honest way to hand back bytes). With `extractText: true` and an HTML response, `body` is the extracted plain text (`extracted: true`).
 *   **Throws:**
     *   `Denied Access Error`: no host allowlisted, host not allowlisted, non-http(s) scheme, disallowed method, private/resolved-address violation, or redirect hop escaping the allowlist / exceeding `maxRedirects`.
 

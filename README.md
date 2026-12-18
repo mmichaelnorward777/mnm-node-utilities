@@ -1791,6 +1791,15 @@ Decodes base64 with **strict** validation: legal alphabet, padding only at the e
 *   **Throws:**
     *   `Error`: `"Invalid base64 input"` for malformed input.
 
+#### 10. `stripHtml(html)`
+
+Best-effort plain-text extraction from HTML markup. Drops comments and script/style/noscript/template/svg/math content, keeps `<title>`, turns block tags into line breaks, opens `<li>` with `- ` bullets, space-separates table cells, decodes numeric (`&#65;`/`&#x42;`) and ~50 common named entities (unknown entities stay verbatim), and normalizes whitespace. **Regex-based — explicitly NOT an HTML parser** (the zero-dependency rule keeps a real parser out; this closes the raw-HTML gap `fetch-url` opened). A `>` inside an attribute value or otherwise malformed markup extracts imperfectly (documented); never throws. Powers `fetchUrl`'s `extractText` option.
+
+*   **Arguments:**
+    *   `html` (`string`): The HTML source (UTF-8). `null`/`undefined` → `""`.
+*   **Returns:**
+    *   `string`: The extracted plain text.
+
 ---
 
 ## URL Utils
@@ -1962,7 +1971,7 @@ npm run test-network-utils
 
 ### API Reference
 
-#### 1. `fetchUrl({ url, method, headers, timeoutMs, maxBytes, maxRedirects })`
+#### 1. `fetchUrl({ url, method, headers, timeoutMs, maxBytes, maxRedirects, extractText })`
 
 *   **Arguments:**
     *   `url` (`string`): The URL to fetch (http/https only).
@@ -1971,8 +1980,9 @@ npm run test-network-utils
     *   `timeoutMs` (`number`, optional): Default `15000`.
     *   `maxBytes` (`number`, optional): Response body cap, default `5,000,000`.
     *   `maxRedirects` (`number`, optional): Default `5` (each hop re-gated).
+    *   `extractText` (`boolean`, optional): Default `false`. For `text/html` / `application/xhtml+xml` responses, replaces `body` with `stripHtml`'s extracted plain text (`extracted: true`); non-HTML text bodies are returned as-is with `extracted: false` and a `message`.
 *   **Returns:**
-    *   `Promise<Object>`: `{ ok, status, statusText, headers, contentType, binary, body, bytes, truncated, finalUrl, message? }` — text responses fill `body` (with `truncated: true` when the cap cut it); binary content types return `binary: true, body: null, bytes: 0` (metadata only — bytes are not piped through the response).
+    *   `Promise<Object>`: `{ ok, status, statusText, headers, contentType, binary, body, bytes, truncated, finalUrl, message?, extracted? }` — text responses fill `body` (with `truncated: true` when the cap cut it); binary content types return `binary: true, body: null, bytes: 0` (metadata only — bytes are not piped through the response).
 *   **Throws:**
     *   `Error`: `Denied Access Error …` for no-config, scheme violations, non-allowlisted hosts, private/resolved-internal addresses, and redirect-chain overflow; other fetch/DNS failures surface as errors too.
 
@@ -2218,16 +2228,20 @@ paths can be passed inline (`--allowed-paths` / `MNM_ALLOWED_PATHS`) or via a
 JSON config file (`--config <path>` / `MNM_CONFIG`), and network grants for
 `fetch-url` via `--allowed-hosts` / config `networkAllowedHosts` /
 `MNM_ALLOWED_HOSTS` — the toolset selector (`--toolset primary|all|<json-file>`
-/ `MNM_TOOLSET`, defaulting to a curated **48**-tool agent set instead of the
-full **148** to keep MCP client context small — see
+/ `MNM_TOOLSET`, defaulting to a curated **49**-tool agent set instead of the
+full **149** to keep MCP client context small — see
 [`mcp/TOOLS.md`](mcp/TOOLS.md) for the tool-by-tool reference), and the
 **fail-closed boot** rule: without an explicit path grant the server refuses
 to start (the old warn-and-serve auto-safe-paths fallback is opt-in via
 `--allow-auto-paths` / `MNM_ALLOW_AUTO_PATHS=1`, since it grants FULL `rwdx`
-to auto-detected locations). Container/systemd deployment posture — with the
-honest framing that OS-level isolation, not the permission model, is the real
-security boundary — is in [`mcp/DEPLOYMENT.md`](mcp/DEPLOYMENT.md). The full
-tool-descriptor catalog (152 descriptors) lives at
+to auto-detected locations). Transport is selectable: **stdio** (default) or the
+MCP **Streamable HTTP** transport (`--transport streamable-http`, loopback by
+default) with **fail-closed bearer auth** — a `--bearer-token`/`MNM_BEARER_TOKEN`
+is required and there is no unauthenticated HTTP mode. Container/systemd
+deployment posture — with the honest framing that OS-level isolation, not the
+permission model, is the real security boundary — is in
+[`mcp/DEPLOYMENT.md`](mcp/DEPLOYMENT.md). The full
+tool-descriptor catalog (153 descriptors) lives at
 [`mcp/tools/secondary-all-tools.js`](mcp/tools/secondary-all-tools.js);
 `index.js` still exports `getMcpTools` from there, so the integration code
 above is unchanged.
